@@ -1,0 +1,10 @@
+**/node_modules
+**/.next
+.env
+.git
+.claude
+data
+PLAN.md
+README.md
+**/*.log
+**/*.tsbuildinfo

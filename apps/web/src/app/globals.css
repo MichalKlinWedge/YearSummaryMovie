@@ -1,0 +1,45 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter/index.css";
+@import "@fontsource-variable/source-serif-4/index.css";
+@source "../../../../packages/film/src";
+
+/* Kolory motywu „Atlas” z filmu: papier, atrament, terakota i morska zieleń. */
+@theme {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-display: "Source Serif 4 Variable", Georgia, serif;
+  --color-paper: #f6efe0;
+  --color-sheet: #fffaf0;
+  --color-line: #ddccad;
+  --color-ink: #2c2620;
+  --color-soft: #6f604d;
+  --color-clay: #b34726;
+  --color-clay-deep: #933618;
+  --color-sea: #1f6f6b;
+  --color-sand: #eadbbd;
+}
+
+@layer base {
+  html { color-scheme: light; }
+  body { @apply bg-paper font-sans text-ink antialiased; }
+  h1, h2, h3 { @apply font-display font-semibold tracking-tight text-balance; }
+  h1 { @apply text-3xl; }
+  h2 { @apply text-xl; }
+  button, [role="button"], summary, select { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-sea); outline-offset: 2px; }
+}
+
+@layer components {
+  .card { @apply rounded-xl border border-line bg-sheet; }
+  .btn { @apply inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-line bg-sheet px-3 py-1.5 text-sm font-medium whitespace-nowrap hover:border-soft disabled:cursor-default disabled:opacity-50; }
+  .btn-main { @apply border-clay bg-clay text-white hover:border-clay-deep hover:bg-clay-deep; }
+  .btn-quiet { @apply border-transparent bg-transparent text-soft hover:border-line hover:text-ink; }
+  .btn-icon { @apply min-h-8 min-w-8 px-1.5; }
+  .field { @apply block w-full min-w-0 rounded-lg border border-line bg-white px-3 py-2 text-sm; }
+  .label { @apply mb-1 block text-sm font-medium; }
+  .hint { @apply text-sm text-soft; }
+  .pill { @apply inline-flex items-center rounded-full bg-sand px-2.5 py-0.5 text-xs font-medium; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

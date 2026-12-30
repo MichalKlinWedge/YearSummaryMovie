@@ -1,0 +1,30 @@
+{
+  "name": "film-roku",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "test:db": "node --env-file=.env node_modules/vitest/vitest.mjs run --config vitest.db.config.ts",
+    "check": "npm run typecheck && npm test",
+    "db:up": "docker compose up -d mysql",
+    "db:generate": "npm run generate --workspace packages/db",
+    "web": "npm run dev --workspace apps/web",
+    "worker": "npm run start --workspace apps/worker",
+    "demo": "node --env-file=.env.example --env-file=.env apps/worker/scripts/demo.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

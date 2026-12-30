@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+
+import { alongArc, arcLine, beatView, checkNarration, computedFacts, CONCEPTS, conceptPicks, dateRange, detectTrips, distanceKm, FILM_LENGTHS, nearestAirport, numbersIn, pickPhotos, plainNarration, plural, readGpx, sceneFacts, sceneMs, sceneView, type Shot, sliceLine, storyboard, subtitleLines, yearAwards, yearStats } from '../index.ts';
+import { sample } from './fixture.ts';
+
+const home = { name: 'Wrocław', lat: 51.11, lng: 17.03 };
+const shot = (id: string, when: string, lat: number, lng: number): Shot => ({ id, at: Date.parse(`${when}Z`), local: when, lat, lng });
+
+describe('geometria', () => {
+  it('liczy odległość i łuk', () => {
+    expect(distanceKm(home, { lat: 31.63, lng: -7.99 })).toBeGreaterThan(2800);
+    const middle = alongArc({ lat: 0, lng: 0 }, { lat: 0, lng: 90 }, 0.5);
+    expect(middle.lng).toBeCloseTo(45);
+    const pacific = arcLine({ lat: 35, lng: 140 }, { lat: 37, lng: -122 });
+    expect(pacific.every(([lng], i) => i === 0 || Math.abs(lng - pacific[i - 1]![0]) < 20)).toBe(true);
+  });
+  it('na mecie zachowuje kierunek', () => {
+    const { at, next } = sliceLine([[0, 0], [10, 0]], 1);
+    expect(at).toEqual([10, 0]);
+    expect(next[0]).toBeGreaterThan(10);
+  });
+  it('znajduje lotnisko', () => expect(nearestAirport(home)?.code).toBe('WRO'));
+});
+
+describe('wykrywanie wyjazdów', () => {
+  const shots = [
+    shot('d1', '2026-05-02T18:00:00', 51.1, 17.0),
+    shot('m1', '2026-05-03T10:00:00', 31.63, -7.99), shot('m2', '2026-05-03T18:00:00', 31.63, -7.98), shot('m3', '2026-05-04T12:00:00', 31.62, -7.99),
+    shot('e1', '2026-05-05T12:00:00', 31.51, -9.77), shot('e2', '2026-05-05T15:00:00', 31.51, -9.77), shot('e3', '2026-05-06T09:00:00', 31.51, -9.76),
+    shot('d2', '2026-05-07T20:00:00', 51.1, 17.0),
+    shot('p1', '2026-06-01T12:00:00', 50.77, 16.28),
+    shot('j1', '2026-06-20T09:00:00', 50.9, 15.7), shot('j2', '2026-06-21T09:00:00', 50.9, 15.7), shot('j3', '2026-06-21T10:00:00', 50.9, 15.7),
+  ];
+  const trips = detectTrips(shots, [home]);
+  it('zamyka wyjazd powrotem do domu i pomija krótką wycieczkę', () => expect(trips.map((trip) => [trip.start, trip.end])).toEqual([['2026-05-03', '2026-05-06'], ['2026-06-20', '2026-06-21']]));
+  it('rozpoznaje lot, przejazd i postoje', () => {
+    expect(trips[0]!.stops).toHaveLength(2);
+    expect(trips[0]!.legs.map((leg) => leg.mode)).toEqual(['flight', 'car', 'flight']);
+    expect(trips[1]!.legs.map((leg) => leg.mode)).toEqual(['car', 'car']);
+  });
+  it('uwzględnia przeprowadzkę', () => {
+    const homes = [{ ...home, to: '2026-05-31' }, { name: 'Jelenia Góra', lat: 50.9, lng: 15.73, from: '2026-06-01' }];
+    expect(detectTrips(shots, homes)).toHaveLength(1);
+  });
+  it('dzieli po długiej przerwie bez zdjęć', () => {
+    const split = detectTrips([shot('a', '2026-07-01T10:00:00', 54, 18), shot('b', '2026-07-02T10:00:00', 54, 18), shot('c', '2026-08-01T10:00:00', 54, 18), shot('d', '2026-08-02T10:00:00', 54, 18)], [home]);
+    expect(split).toHaveLength(2);
+  });
+});
+
+describe('rok', () => {
+  it('liczy statystyki', () => {
+    const stats = yearStats(sample);
+    expect(stats).toMatchObject({ trips: 6, flights: 4, daysAway: 8 + 9 + 3 + 9 + 3 + 5, photos: 116, newCountries: ['MA', 'ES'] });
+    expect(yearAwards(sample).map((award) => award.key)).toEqual(['far', 'long', 'climb', 'shots']);
+  });
+  it('fakty mają stałe, różne klucze', () => {
+    const keys = computedFacts(sample).map((fact) => fact.key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+  it('wybiera zdjęcia z całego wyjazdu', () => {
+    const picked = pickPhotos(sample.trips[1]!.photos, 6);
+    expect(picked).toHaveLength(6);
+    expect(new Set(picked.map((photo) => photo.local.slice(0, 10))).size).toBe(2);
+  });
+  it('odmienia i formatuje', () => {
+    expect([1, 2, 5, 12, 22].map((n) => plural(n, 'dzień', 'dni', 'dni!'))).toEqual(['dzień', 'dni', 'dni!', 'dni!', 'dni']);
+    expect(dateRange('2026-04-28', '2026-05-06')).toBe('28 kwietnia – 6 maja');
+  });
+});
+
+describe('kontrola lektora', () => {
+  const facts = [{ text: 'Dojazd: Wrocław – Marrakesz, samolotem, 2 824 km.', value: 2824 }, { text: 'Maroko: 28 kwietnia – 6 maja 2026, 9 dni.', value: 9 }];
+  it('czyta liczby po polsku', () => expect(numbersIn('2 824 km, 12,4 i 2026')).toEqual([2824, 12.4, 2026]));
+  it('przepuszcza tekst z faktów', () => expect(checkNarration('Polecieliśmy z Wrocławia do Marrakeszu, 2824 kilometry w jedną stronę. Spędziliśmy tam 9 dni.', facts)).toEqual([]));
+  it('łapie zmyśloną liczbę i nazwę', () => {
+    const issues = checkNarration('Pojechaliśmy do Agadiru, 300 kilometrów, na trzy dni.', facts);
+    expect(issues.filter((issue) => issue.level === 'error')).toHaveLength(1);
+    expect(issues.filter((issue) => issue.level === 'warning')).toHaveLength(2);
+  });
+});
+
+describe('scenariusz', () => {
+  it('proponuje trzy różne koncepcje', () => expect(new Set(conceptPicks(sample).map((pick) => pick.id)).size).toBe(3));
+  for (const concept of CONCEPTS) {
+    for (const lengthS of FILM_LENGTHS) {
+      it(`${concept} na ${lengthS} s: wszystkie sceny dają obraz, a długość jest bliska zadanej`, () => {
+        const scenes = storyboard(sample, { concept, lengthS, format: '16:9', theme: 'atlas', tone: 'cieply' });
+        const views = scenes.map((scene) => sceneView(scene, sample));
+        expect(views.every((view) => view !== null)).toBe(true);
+        expect(scenes[0]!.type).toBe('title');
+        expect(scenes.at(-1)!.type).toBe('outro');
+        const total = scenes.reduce((sum, scene, i) => sum + sceneMs(views[i]!, plainNarration(scene, sample)), 0) / 1000;
+        // Przy 10 minutach kończy się materiał (116 zdjęć w fixture), więc film wychodzi krótszy.
+        expect(total).toBeGreaterThan(Math.min(lengthS * 0.55, 200));
+        expect(total).toBeLessThan(lengthS * 1.45);
+      });
+    }
+  }
+  it('tekst zastępczy przechodzi własną kontrolę', () => {
+    const facts = computedFacts(sample).map((fact, i) => ({ ...fact, id: String(i), state: 'confirmed' as const }));
+    for (const scene of storyboard(sample, { concept: 'kronika', lengthS: 300, format: '16:9', theme: 'atlas', tone: 'cieply' })) {
+      const text = plainNarration(scene, sample);
+      expect(checkNarration(text, sceneFacts(scene, facts)).filter((issue) => issue.level === 'error'), text).toEqual([]);
+    }
+  });
+  it('short trafia w rytm i długość', () => {
+    for (const [lengthS, bpm] of [[15, 90], [30, 110], [60, 130]] as const) {
+      const view = beatView(sample, { lengthS, bpm })!;
+      const total = view.cuts.reduce((sum, cut) => sum + cut.ms, 0);
+      expect(Math.abs(total / 1000 - lengthS)).toBeLessThan(1);
+      let at = 0;
+      for (const cut of view.cuts) {
+        at += cut.ms;
+        expect(cut.ms).toBeGreaterThan(200);
+        const beats = at / (60_000 / bpm);
+        expect(Math.abs(beats - Math.round(beats))).toBeLessThan(0.02);
+      }
+    }
+  });
+  it('napisy wypełniają czas mowy', () => {
+    const lines = subtitleLines('Pierwsze zdanie. Drugie, trochę dłuższe zdanie!', 6000);
+    expect(lines).toHaveLength(2);
+    expect(lines.at(-1)!.to).toBeCloseTo(6000);
+  });
+});
+
+it('czyta ślad GPX', () => {
+  const points = Array.from({ length: 50 }, (_, i) => `<trkpt lat="${49.2 + i * 0.001}" lon="20.0"><ele>${1000 + (i < 25 ? i * 10 : 500 - i * 10)}</ele><time>2026-09-12T08:00:00Z</time></trkpt>`).join('');
+  const track = readGpx(`<gpx><trk><name>Zawrat &amp; Pięć Stawów</name><trkseg>${points}</trkseg></trk></gpx>`);
+  expect(track).toMatchObject({ name: 'Zawrat & Pięć Stawów', date: '2026-09-12' });
+  expect(track.km).toBeCloseTo(5.4, 1);
+  expect(track.ascentM).toBeGreaterThanOrEqual(240);
+});

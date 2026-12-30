@@ -1,0 +1,254 @@
+'use server';
+
+import { type TravelMode, TRAVEL_MODES, TRIP_KINDS } from '@film/core';
+import { type Db, dataFile, enqueue, facts, jobs, legs, media, newId, notes, people, projects, rebuildLegs, stops, tripPeople, trips } from '@film/db';
+import { and, asc, eq, inArray, max } from 'drizzle-orm';
+import { rm } from 'node:fs/promises';
+import { redirect } from 'next/navigation';
+import { z } from 'zod';
+
+import { act, Day, type Result, Said, text } from '@/lib/action';
+import { ownMedia, ownProject, ownTrip, recount } from '@/lib/server';
+
+export async function saveSettings(projectId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownProject(projectId);
+    const km = (name: string, low: number, high: number) => (text(form, name) === '' ? undefined : z.coerce.number().min(low).max(high).parse(text(form, name)));
+    const next = text(form, 'next').split('\n').map((line) => line.split('|').map((part) => part.trim())).filter(([title]) => title).slice(0, 10).map(([title, when]) => ({ title: title!.slice(0, 60), when: (when ?? '').slice(0, 40) }));
+    const [homeKm, farKm] = [km('homeKm', 1, 500), km('farKm', 1, 2000)];
+    const settings = {
+      ...(homeKm ? { homeKm } : {}), ...(farKm ? { farKm } : {}), next, aiPhotos: form.get('aiPhotos') === 'on', weather: form.get('weather') === 'on',
+      knownCountries: [...new Set(text(form, 'knownCountries').toUpperCase().match(/\b[A-Z]{2}\b/g) ?? [])],
+    };
+    await db.update(projects).set({ title: text(form, 'title').slice(0, 160) || project.title, settings }).where(eq(projects.id, projectId));
+    await recount(db, projectId);
+    if (settings.homeKm !== project.settings.homeKm || settings.farKm !== project.settings.farKm) await enqueue(db, projectId, 'detect', {}, { once: true });
+    return { done: 'Zapisane.' };
+  });
+}
+
+/** Usuwa rok razem z plikami; formularz wymaga przepisania roku. */
+export async function removeYear(projectId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownProject(projectId);
+    if (text(form, 'confirm') !== String(project.year)) throw new Said(`Wpisz ${project.year}, żeby potwierdzić.`);
+    await db.delete(projects).where(eq(projects.id, projectId));
+    await rm(dataFile(`media/${projectId}`), { recursive: true, force: true });
+    redirect('/');
+  });
+}
+
+export async function runJob(projectId: string, type: 'detect' | 'photos_ai' | 'weather' | 'concepts'): Promise<Result> {
+  return act(async () => {
+    const { db } = await ownProject(projectId);
+    await enqueue(db, projectId, z.enum(['detect', 'photos_ai', 'weather', 'concepts']).parse(type), {}, { once: true });
+  });
+}
+
+/** Schowanie komunikatu o nieudanym zadaniu razem z takimi samymi. */
+export async function hideFailed(projectId: string, jobId: string): Promise<Result> {
+  return act(async () => {
+    const { db } = await ownProject(projectId);
+    const mine = and(eq(jobs.projectId, projectId), eq(jobs.state, 'failed'));
+    const [job] = await db.select().from(jobs).where(and(mine, eq(jobs.id, jobId)));
+    if (job) await db.delete(jobs).where(and(mine, eq(jobs.type, job.type), job.error === null ? undefined : eq(jobs.error, job.error)));
+  });
+}
+
+export async function setTripState(tripId: string, state: 'confirmed' | 'rejected' | 'proposed'): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    await db.update(trips).set({ state: z.enum(['confirmed', 'rejected', 'proposed']).parse(state) }).where(eq(trips.id, tripId));
+    await recount(db, project.id);
+  });
+}
+export async function confirmAll(projectId: string): Promise<Result> {
+  return act(async () => {
+    const { db } = await ownProject(projectId);
+    await db.update(trips).set({ state: 'confirmed' }).where(and(eq(trips.projectId, projectId), eq(trips.state, 'proposed')));
+    await recount(db, projectId);
+  });
+}
+
+export async function addTrip(projectId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db } = await ownProject(projectId);
+    const [title, start, end] = [z.string().min(1, 'Podaj nazwę wyjazdu.').max(160).parse(text(form, 'title')), Day.parse(text(form, 'start')), Day.parse(text(form, 'end'))];
+    if (end < start) throw new Said('Koniec jest przed początkiem.');
+    const id = newId();
+    await db.insert(trips).values({ id, projectId, title, start, end, state: 'confirmed', source: 'user' });
+    if (text(form, 'lat')) await db.insert(stops).values({ tripId: id, position: 0, name: text(form, 'name').slice(0, 160), country: text(form, 'country') || null, lat: Number(text(form, 'lat')), lng: Number(text(form, 'lng')) });
+    await rebuildLegs(db, id);
+    await enqueue(db, projectId, 'detect', {}, { once: true });
+    await recount(db, projectId);
+    redirect(`/rok/${projectId}/wyjazd/${id}`);
+  });
+}
+
+const TripForm = z.object({ title: z.string().min(1, 'Podaj nazwę wyjazdu.').max(160), start: Day, end: Day, kind: z.enum(TRIP_KINDS), rating: z.coerce.number().int().min(1).max(5).nullable(), weight: z.coerce.number().min(0.1).max(10).nullable() });
+/** Zmiana wyjazdu przez użytkownika to też jego potwierdzenie. */
+export async function saveTrip(tripId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    const change = TripForm.parse({ title: text(form, 'title'), start: text(form, 'start'), end: text(form, 'end'), kind: text(form, 'kind'), rating: text(form, 'rating') || null, weight: text(form, 'weight') || null });
+    if (change.end < change.start) throw new Said('Koniec jest przed początkiem.');
+    await db.update(trips).set({ ...change, state: 'confirmed' }).where(eq(trips.id, tripId));
+    await recount(db, project.id);
+    return { done: 'Zapisane.' };
+  });
+}
+
+export async function mergeTrip(tripId: string, intoId: string): Promise<Result> {
+  return act(async () => {
+    const { db, project, trip } = await ownTrip(tripId);
+    const [into] = await db.select().from(trips).where(and(eq(trips.id, intoId), eq(trips.projectId, project.id)));
+    if (!into || into.id === trip.id) throw new Said('Nie ma takiego wyjazdu.');
+    await db.transaction(async (tx) => {
+      const mine = await tx.select().from(stops).where(eq(stops.tripId, tripId)).orderBy(asc(stops.position));
+      const theirs = await tx.select().from(stops).where(eq(stops.tripId, intoId)).orderBy(asc(stops.position));
+      const ordered = trip.start < into.start ? [...mine, ...theirs] : [...theirs, ...mine];
+      for (const [position, stop] of ordered.entries()) await tx.update(stops).set({ tripId: intoId, position }).where(eq(stops.id, stop.id));
+      await tx.update(legs).set({ tripId: intoId }).where(eq(legs.tripId, tripId));
+      await tx.update(notes).set({ tripId: intoId }).where(eq(notes.tripId, tripId));
+      await tx.update(media).set({ tripId: intoId }).where(eq(media.tripId, tripId));
+      const who = await tx.select().from(tripPeople).where(eq(tripPeople.tripId, tripId));
+      if (who.length > 0) await tx.insert(tripPeople).ignore().values(who.map((each) => ({ ...each, tripId: intoId })));
+      await tx.update(trips).set({ start: trip.start < into.start ? trip.start : into.start, end: trip.end > into.end ? trip.end : into.end, state: 'confirmed' }).where(eq(trips.id, intoId));
+      await tx.delete(trips).where(eq(trips.id, tripId));
+      await rebuildLegs(tx as unknown as Db, intoId);
+    });
+    await recount(db, project.id);
+    redirect(`/rok/${project.id}/wyjazd/${intoId}`);
+  });
+}
+
+/** Od `date` zaczyna się osobny wyjazd: przechodzą zdjęcia, postoje, ślady i notatki z późniejszych dni. */
+export async function splitTrip(tripId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, project, trip } = await ownTrip(tripId);
+    const date = Day.parse(text(form, 'date'));
+    if (date <= trip.start || date > trip.end) throw new Said('Wybierz dzień w środku wyjazdu.');
+    const id = newId();
+    await db.transaction(async (tx) => {
+      await tx.insert(trips).values({ id, projectId: project.id, title: `${trip.title.slice(0, 150)} (2)`, start: date, end: trip.end, kind: trip.kind, state: 'confirmed', source: 'user' });
+      const [places, rides, texts, items] = await Promise.all([tx.select().from(stops).where(eq(stops.tripId, tripId)), tx.select().from(legs).where(and(eq(legs.tripId, tripId), eq(legs.track, true))), tx.select().from(notes).where(eq(notes.tripId, tripId)), tx.select({ id: media.id, local: media.takenLocal }).from(media).where(eq(media.tripId, tripId))]);
+      const move = async (table: typeof stops | typeof legs | typeof notes | typeof media, ids: string[]) => {
+        if (ids.length > 0) await tx.update(table).set({ tripId: id }).where(inArray(table.id, ids));
+      };
+      await move(stops, places.filter((stop) => (stop.from ?? trip.start) >= date).map((stop) => stop.id));
+      await move(legs, rides.filter((leg) => (leg.date ?? '') >= date).map((leg) => leg.id));
+      await move(notes, texts.filter((note) => (note.date ?? '') >= date).map((note) => note.id));
+      await move(media, items.filter((item) => (item.local ?? '').slice(0, 10) >= date).map((item) => item.id));
+      await tx.update(trips).set({ end: new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10), state: 'confirmed' }).where(eq(trips.id, tripId));
+      await rebuildLegs(tx as unknown as Db, tripId);
+      await rebuildLegs(tx as unknown as Db, id);
+    });
+    await recount(db, project.id);
+    redirect(`/rok/${project.id}/wyjazd/${id}`);
+  });
+}
+
+export async function addStop(tripId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    if (!text(form, 'lat')) throw new Said('Wybierz miejscowość z listy.');
+    const [last] = await db.select({ at: max(stops.position) }).from(stops).where(eq(stops.tripId, tripId));
+    await db.insert(stops).values({ tripId, position: (last?.at ?? -1) + 1, name: text(form, 'name').slice(0, 160), country: text(form, 'country') || null, lat: Number(text(form, 'lat')), lng: Number(text(form, 'lng')) });
+    await changedTrip(db, project.id, tripId);
+  });
+}
+async function changedTrip(db: Db, projectId: string, tripId: string) {
+  await db.update(trips).set({ state: 'confirmed' }).where(eq(trips.id, tripId));
+  await rebuildLegs(db, tripId);
+  await recount(db, projectId);
+}
+export async function editStop(tripId: string, stopId: string, change: { name?: string; move?: -1 | 1; remove?: true }): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    const list = await db.select().from(stops).where(eq(stops.tripId, tripId)).orderBy(asc(stops.position));
+    const at = list.findIndex((stop) => stop.id === stopId);
+    if (at < 0) throw new Said('Nie ma takiego postoju.');
+    if (change.remove) await db.delete(stops).where(eq(stops.id, stopId));
+    if (change.name?.trim()) await db.update(stops).set({ name: change.name.trim().slice(0, 160) }).where(eq(stops.id, stopId));
+    const other = change.move ? list[at + change.move] : undefined;
+    if (other) {
+      await db.update(stops).set({ position: at + change.move! }).where(eq(stops.id, stopId));
+      await db.update(stops).set({ position: at }).where(eq(stops.id, other.id));
+    }
+    await changedTrip(db, project.id, tripId);
+  });
+}
+export async function editLeg(tripId: string, legId: string, change: { mode?: TravelMode; km?: number; name?: string; remove?: true }): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    const where = and(eq(legs.id, legId), eq(legs.tripId, tripId));
+    if (change.remove) await db.delete(legs).where(where);
+    else await db.update(legs).set({ ...(change.mode ? { mode: z.enum(TRAVEL_MODES).parse(change.mode) } : {}), ...(change.km !== undefined ? { km: z.number('Podaj kilometry.').min(0).max(45_000).parse(change.km) } : {}), ...(change.name ? { name: change.name.slice(0, 160) } : {}) }).where(where);
+    await db.update(trips).set({ state: 'confirmed' }).where(eq(trips.id, tripId));
+    await recount(db, project.id);
+  });
+}
+
+export async function addPerson(tripId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, project, user } = await ownTrip(tripId);
+    const name = z.string().min(1, 'Podaj imię.').max(80).parse(text(form, 'name'));
+    await db.insert(people).ignore().values({ userId: user.id, name });
+    const [person] = await db.select().from(people).where(and(eq(people.userId, user.id), eq(people.name, name)));
+    await db.insert(tripPeople).ignore().values({ tripId, personId: person!.id });
+    await recount(db, project.id);
+  });
+}
+export async function dropPerson(tripId: string, personId: string): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    await db.delete(tripPeople).where(and(eq(tripPeople.tripId, tripId), eq(tripPeople.personId, personId)));
+    await recount(db, project.id);
+  });
+}
+
+export async function addNote(tripId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    const body = z.string().min(1, 'Napisz notatkę.').max(4000).parse(text(form, 'text'));
+    await db.insert(notes).values({ tripId, text: body, question: text(form, 'question').slice(0, 160) || null, date: text(form, 'date') ? Day.parse(text(form, 'date')) : null });
+    await recount(db, project.id);
+    return { done: 'Notatka zapisana.' };
+  });
+}
+export async function removeNote(tripId: string, noteId: string): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    await db.delete(notes).where(and(eq(notes.id, noteId), eq(notes.tripId, tripId)));
+    await recount(db, project.id);
+  });
+}
+export async function setFact(projectId: string, factId: string, state: 'confirmed' | 'rejected'): Promise<Result> {
+  return act(async () => {
+    const { db } = await ownProject(projectId);
+    await db.update(facts).set({ state: z.enum(['confirmed', 'rejected']).parse(state) }).where(and(eq(facts.id, factId), eq(facts.projectId, projectId)));
+  });
+}
+
+export async function editMedia(mediaId: string, change: { favorite?: boolean; hidden?: boolean; caption?: string; tripId?: string | null }): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownMedia(mediaId);
+    if (change.tripId) {
+      const [trip] = await db.select({ id: trips.id }).from(trips).where(and(eq(trips.id, change.tripId), eq(trips.projectId, project.id)));
+      if (!trip) throw new Said('Nie ma takiego wyjazdu.');
+    }
+    await db.update(media).set({
+      ...(change.favorite === undefined ? {} : { favorite: change.favorite }), ...(change.hidden === undefined ? {} : { hidden: change.hidden, hiddenWhy: 'user' as const }),
+      ...(change.caption === undefined ? {} : { caption: change.caption.trim().slice(0, 255) || null }), ...(change.tripId === undefined ? {} : { tripId: change.tripId, guessed: false }),
+    }).where(eq(media.id, mediaId));
+    if (change.hidden !== undefined || change.tripId !== undefined) await recount(db, project.id);
+  });
+}
+export async function removeMedia(mediaId: string): Promise<Result> {
+  return act(async () => {
+    const { db, item, project } = await ownMedia(mediaId);
+    await db.delete(media).where(eq(media.id, mediaId));
+    await rm(dataFile(item.dir), { recursive: true, force: true });
+    await recount(db, project.id);
+  });
+}

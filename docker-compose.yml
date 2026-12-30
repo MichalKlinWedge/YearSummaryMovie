@@ -1,0 +1,48 @@
+name: film-roku
+
+# Cały stos: `docker compose --profile app up -d --build`. Sama baza do pracy nad kodem: `npm run db:up`.
+services:
+  mysql:
+    image: mysql:8.4
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci --max-allowed-packet=64M
+    environment:
+      MYSQL_DATABASE: film
+      MYSQL_USER: film
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?ustaw w .env}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports: ["127.0.0.1:${MYSQL_PORT:-3316}:3306"]
+    volumes: ["mysql:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -ufilm -p$$MYSQL_PASSWORD --silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  web:
+    build: { context: ., target: web }
+    profiles: [app]
+    environment: &app
+      DATABASE_URL: mysql://film:${MYSQL_PASSWORD}@mysql:3306/film
+      DATA_DIR: /app/data
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      AI_MODEL_TEXT: ${AI_MODEL_TEXT:-}
+      AI_MODEL_TTS: ${AI_MODEL_TTS:-}
+    ports: ["127.0.0.1:3100:3100"]
+    volumes: ["./data:/app/data"]
+    depends_on: { mysql: { condition: service_healthy } }
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., target: worker }
+    profiles: [app]
+    environment:
+      <<: *app
+      RENDER_GL: swangle
+      RENDER_CONCURRENCY: ${RENDER_CONCURRENCY:-}
+    volumes: ["./data:/app/data"]
+    shm_size: 2gb
+    depends_on: { mysql: { condition: service_healthy } }
+    restart: unless-stopped
+
+volumes:
+  mysql:

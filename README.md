@@ -1,0 +1,83 @@
+# Film roku
+
+Aplikacja webowa, która z rocznych zdjęć, klipów, śladów GPX i notatek składa film o wyjazdach: z animowaną mapą i lotami z domu, planszami z liczbami, lektorem i muzyką. Działa na własnym komputerze, dane trzyma w MySQL i w katalogu `data/`.
+
+## Co robi
+
+- **Znajduje wyjazdy** po dacie i miejscu zdjęć: noclegi, trasę, środek transportu. Ty je potwierdzasz, poprawiasz, łączysz albo dzielisz.
+- **Przyjmuje** pojedyncze pliki, całe foldery, ZIP z Google Takeout, klipy, GPX i plik roku z Expedition Plannera.
+- **Dobiera sposób opowieści** do materiału: kronika, rok w liczbach, atlas i inne.
+- **Pisze teksty lektora tylko z faktów.** Liczba, której nie ma w danych, dostaje ostrzeżenie.
+- **Nagrywa lektora** (Gemini TTS) i ścisza pod nim muzykę.
+- **Renderuje** MP4 poziomy albo pionowy, a także krótki film cięty w rytm muzyki. Po poprawce liczy tylko zmienione sceny.
+- **Udostępnia** film linkiem, który wygasa i który można wyłączyć.
+
+## Uruchomienie w Dockerze
+
+1. Skopiuj `.env.example` do `.env` i wpisz hasło bazy (dwa razy to samo). Klucz `GEMINI_API_KEY` jest opcjonalny.
+2. Uruchom:
+
+   ```
+   docker compose --profile app up -d --build
+   ```
+
+3. Otwórz <http://localhost:3100> i załóż konto.
+
+Na Linuksie utwórz wcześniej katalog `data/` ze swojego konta, bo kontenery nie działają jako root.
+
+### Szybszy render
+
+Kontener nie ma dostępu do karty graficznej, więc sceny z mapą rysuje procesor: ok. 1 klatki na sekundę w szkicu. Worker uruchomiony poza Dockerem korzysta z karty i minutę szkicu robi w ok. minutę. Potrzebuje Node 24 i `ffmpeg` w `PATH`:
+
+```
+docker compose --profile app up -d --build mysql web
+npm install
+npm run worker
+```
+
+## Uruchomienie bez Dockera (do pracy nad kodem)
+
+Potrzebne: Node 24, Docker (sama baza) i `ffmpeg` w `PATH`.
+
+```
+npm install
+npm run db:up
+npm run worker
+npm run web
+```
+
+`worker` i `web` działają w osobnych oknach. Migracje bazy wykonują się same. Przy pierwszym renderze pobierze się Chromium (ok. 130 MB).
+
+`npm run demo` zakłada rok pokazowy z rysowanymi zdjęciami; konto jest w `.env.example`.
+
+## Bez klucza Gemini
+
+Wszystko działa poza lektorem, propozycjami AI i oceną zdjęć. Teksty powstają z reguł i idą jako napisy.
+
+## Co wychodzi na zewnątrz
+
+| Dokąd | Co | Kiedy |
+|---|---|---|
+| OpenFreeMap | zapytania o kafelki mapy | przy oglądaniu mapy i renderze |
+| Google Gemini | fakty i notatki z wyjazdów, teksty do nagrania | gdy jest klucz i użyjesz AI |
+| Google Gemini | miniatury zdjęć, bez daty i miejsca | po zgodzie w ustawieniach roku |
+| Open-Meteo | daty i miejsca zaokrąglone do ok. 10 km | po zgodzie w ustawieniach roku |
+
+Dokładny adres domu służy tylko do rozpoznawania wyjazdów. Film i AI dostają punkt miejscowości.
+
+## Budowa
+
+| Katalog | Zawartość |
+|---|---|
+| `packages/core` | wykrywanie wyjazdów, fakty, układ scen, kontrola tekstów (bez zależności od serwera) |
+| `packages/db` | schemat MySQL (Drizzle), kolejka zadań, import plików |
+| `packages/ai` | Gemini: propozycje, teksty, opis zdjęć, głos |
+| `packages/film` | sceny Remotion i mapy MapLibre, wspólne dla podglądu i renderu |
+| `apps/web` | Next.js: strona i API |
+| `apps/worker` | miniatury, wykrywanie, AI, render |
+
+Sprawdzenie zmian: `npm run check` (typy i testy) oraz `npm run test:db` (testy na działającej bazie).
+
+## Licencje
+
+Remotion jest darmowy dla osób prywatnych i małych firm; większe potrzebują [licencji](https://www.remotion.dev/license). Mapy: © OpenStreetMap, OpenMapTiles, OpenFreeMap.

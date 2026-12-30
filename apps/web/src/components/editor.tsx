@@ -1,0 +1,190 @@
+'use client';
+
+import { type FilmProps, framesOf, PHOTO_LAYOUTS, type PhotoLayout, SCENE_LABEL, SCENE_TYPES, type SceneParams, type StoryScene, type TextIssue, TRIP_SCENES, type ViewType } from '@film/core';
+import type { PlayerRef } from '@remotion/player';
+import dynamic from 'next/dynamic';
+import { useRouter } from 'next/navigation';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { addScene, makeVoice, moveScene, relayFilm, removeFilm, removeScene, saveFilm, saveScene, setMusic, writeTexts } from '@/actions/film';
+
+import { FilmOptions, type Options } from './film-options';
+import { Act, ActionForm, Field, say, useAct } from './ui';
+
+const Preview = dynamic(() => import('./preview'), { ssr: false, loading: () => <div className="aspect-video animate-pulse rounded-lg bg-sand" /> });
+
+type EditorScene = StoryScene & { ms: number; dropped: boolean; unvoiced: boolean; issues: TextIssue[]; facts: { id: string; text: string; used: boolean }[] };
+type EditorTrip = { id: string; title: string; photos: { id: string; thumb: string }[]; clips: { id: string; seconds: number }[]; legs: { id: string; track: boolean; label: string; first: boolean }[] };
+type EditorFilm = Options & { id: string; kind: 'film' | 'short'; music: { name: string; volume: number; skipS: number; bpm: number | null } | null };
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
+const HEADED: ReadonlySet<ViewType> = new Set(['title', 'chapter', 'card', 'photos', 'track', 'clip', 'stats', 'star', 'countries', 'awards', 'about', 'next', 'outro', 'mosaic']);
+
+export function Editor({ film, props, seconds, scenes, trips, voices, ai }: { film: EditorFilm; props: FilmProps; seconds: number; scenes: EditorScene[]; trips: EditorTrip[]; voices: readonly { name: string; label: string }[]; ai: boolean }) {
+  const player = useRef<PlayerRef>(null);
+  const [selected, setSelected] = useState(scenes[0]?.key ?? null);
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [, act] = useAct();
+  const scene = scenes.find((each) => each.key === selected) ?? scenes[0];
+  // Nowy obiekt przy każdym odświeżeniu przeładowałby podgląd, więc zmienia się tylko z treścią.
+  const print = JSON.stringify(props);
+  const stable = useMemo(() => JSON.parse(print) as FilmProps, [print]);
+  const starts = new Map<string, number>();
+  let frame = 0;
+  for (const each of props.scenes) {
+    starts.set(each.key, frame);
+    frame += framesOf(each.ms);
+  }
+  const names = new Map(trips.map((trip) => [trip.id, trip.title]));
+  const unvoiced = scenes.filter((each) => each.unvoiced && !each.dropped).length;
+  const short = film.kind === 'short';
+  const pick = (key: string) => {
+    setSelected(key);
+    const at = starts.get(key);
+    // Kawałek za początkiem, żeby zamiast wejścia widać było scenę.
+    if (at !== undefined) player.current?.seekTo(at + 24);
+  };
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-baseline gap-x-4"><h1>{film.title}</h1><p className="text-soft tabular-nums">{clock(seconds)}{!short && seconds < film.lengthS * 0.85 ? `, krócej niż ${clock(film.lengthS)}, bo tyle jest materiału` : ''}</p></div>
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <div className="space-y-6">
+          <div className="overflow-hidden rounded-xl bg-ink">{props.scenes.length > 0 ? <Preview props={stable} player={player} /> : <p className="p-8 text-center text-sm text-white">Dodaj pierwszą scenę.</p>}</div>
+          {scene && !short ? <ScenePanel key={`${scene.key}${scene.text}${JSON.stringify(scene.params)}${scene.locked}`} film={film} scene={scene} trip={trips.find((trip) => trip.id === scene.tripId)} trips={trips} ai={ai} onSelect={setSelected} /> : null}
+        </div>
+        <div className="space-y-6">
+          {short ? null : (
+            <section className="card">
+              <div className="flex flex-wrap items-center gap-2 border-b border-line p-4">
+                <h2 className="mr-auto">Sceny ({scenes.length})</h2>
+                <Act run={writeTexts.bind(null, film.id, undefined)} ask="Napisać od nowa teksty wszystkich niezatwierdzonych scen?">Napisz teksty</Act>
+                <Act className={`btn ${unvoiced > 0 && ai ? 'btn-main' : ''}`} disabled={unvoiced === 0 || !ai} title={ai ? undefined : 'Lektor potrzebuje klucza GEMINI_API_KEY w pliku .env'} run={makeVoice.bind(null, film.id)}>{unvoiced > 0 ? `Nagraj lektora (${unvoiced})` : 'Lektor nagrany'}</Act>
+              </div>
+              <ol className="max-h-[34rem] overflow-y-auto p-2">
+                {scenes.map((each, i) => (
+                  <li key={each.key} draggable onDragStart={() => setDragged(each.key)} onDragOver={(event) => event.preventDefault()} onDrop={() => { if (dragged && dragged !== each.key) act(() => moveScene(film.id, dragged, i)); setDragged(null); }} className={dragged === each.key ? 'opacity-40' : ''}>
+                    <button type="button" aria-current={each.key === scene?.key ? 'true' : undefined} onClick={() => pick(each.key)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm ${each.key === scene?.key ? 'bg-sand' : 'hover:bg-paper'} ${each.dropped ? 'text-soft' : ''}`}>
+                      <span className="w-6 text-right text-xs text-soft tabular-nums">{i + 1}</span>
+                      <span className="min-w-0 flex-1"><span className="block truncate font-medium">{SCENE_LABEL[each.type]}{each.tripId ? `: ${names.get(each.tripId) ?? 'usunięty wyjazd'}` : each.params.heading ? `: ${each.params.heading}` : ''}</span>{each.text ? <span className="block truncate text-soft">{each.text}</span> : null}</span>
+                      {each.dropped ? <span className="pill">brak danych</span> : each.issues.some((issue) => issue.level === 'error') ? <span className="pill bg-clay text-white">sprawdź</span> : each.locked ? <span className="pill">zatwierdzone</span> : null}
+                      <span className="text-xs text-soft tabular-nums">{clock(each.ms / 1000)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+          <Music film={film} />
+          <details className="card p-5" open={short}>
+            <summary className="font-display text-xl font-semibold">Ustawienia filmu</summary>
+            <ActionForm action={saveFilm.bind(null, film.id)} submit="Zapisz" className="mt-4 space-y-4"><FilmOptions value={film} voices={voices} short={short} /></ActionForm>
+            <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-4">
+              {short ? <Act run={writeTexts.bind(null, film.id, undefined)} disabled={!ai}>Napisy od AI</Act> : <Act run={relayFilm.bind(null, film.id)} ask="Ułożyć sceny od nowa według sposobu opowieści i długości? Zatwierdzone teksty zostaną tam, gdzie scena się powtórzy.">Ułóż sceny od nowa</Act>}
+              <Act className="btn btn-quiet" run={removeFilm.bind(null, film.id)} ask="Usunąć ten film razem z nagraniami i gotowymi plikami?">Usuń film</Act>
+            </div>
+          </details>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ScenePanel({ film, scene, trip, trips, ai, onSelect }: { film: EditorFilm; scene: EditorScene; trip: EditorTrip | undefined; trips: EditorTrip[]; ai: boolean; onSelect: (key: string) => void }) {
+  const [text, setText] = useState(scene.text);
+  const [params, setParams] = useState<SceneParams>(scene.params);
+  const [adding, setAdding] = useState<ViewType>('photos');
+  const [target, setTarget] = useState(scene.tripId ?? trips[0]?.id ?? '');
+  const [pending, act] = useAct();
+  const put = (change: { [K in keyof SceneParams]?: SceneParams[K] | undefined }) => setParams((old) => Object.fromEntries(Object.entries({ ...old, ...change }).filter(([, value]) => value !== undefined && value !== '')) as SceneParams);
+  const changed = text !== scene.text || JSON.stringify(params) !== JSON.stringify(scene.params);
+  const pool = trip?.photos ?? trips.flatMap((each) => each.photos);
+  const choosing = ['photos', 'card', 'about', 'title', 'mosaic'].includes(scene.type);
+  const legs = trip?.legs.filter((leg) => leg.track === (scene.type === 'track')) ?? [];
+  useEffect(() => {
+    if (!changed) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [changed]);
+  const save = () => act(() => saveScene(film.id, scene.key, { ...(text !== scene.text ? { text } : {}), params }), () => say('Scena zapisana.'));
+  return (
+    <section className="card space-y-5 p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto">{SCENE_LABEL[scene.type]}{trip ? `: ${trip.title}` : ''}</h2>
+        <Act className="btn btn-quiet" run={removeScene.bind(null, film.id, scene.key)} ask="Usunąć tę scenę?">Usuń scenę</Act>
+      </div>
+      {scene.dropped ? <p className="text-sm text-clay-deep">Ta scena nie pokaże się w filmie, bo brakuje do niej danych.</p> : null}
+      <div>
+        <Field label="Tekst lektora"><textarea className="field" rows={4} maxLength={3000} value={text} onChange={(event) => setText(event.target.value)} placeholder="Bez tekstu scena idzie z samą muzyką." /></Field>
+        <ul className="mt-2 space-y-1 text-sm">{text === scene.text ? scene.issues.map((issue) => <li key={issue.text} className={issue.level === 'error' ? 'font-medium text-clay-deep' : 'text-soft'}>{issue.text}</li>) : null}</ul>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Act run={writeTexts.bind(null, film.id, scene.key)} {...(scene.locked ? { ask: 'Zastąpić zatwierdzony tekst nowym?' } : {})}>{ai ? 'Napisz od nowa z AI' : 'Napisz z faktów'}</Act>
+          {scene.text ? <Act run={saveScene.bind(null, film.id, scene.key, { locked: !scene.locked })}>{scene.locked ? 'Cofnij zatwierdzenie' : 'Zatwierdź tekst'}</Act> : null}
+        </div>
+        {scene.facts.length > 0 ? <details className="mt-3 text-sm"><summary className="text-soft">Fakty do tej sceny ({scene.facts.length})</summary><ul className="mt-2 max-h-48 list-disc space-y-1 overflow-auto pl-5">{scene.facts.map((fact) => <li key={fact.id} className={fact.used ? 'font-medium' : ''}>{fact.text}{fact.used ? ' (użyty)' : ''}</li>)}</ul></details> : null}
+      </div>
+      {HEADED.has(scene.type) ? <Field label={scene.type === 'mosaic' ? 'Rok z mozaiki (cztery cyfry)' : 'Napis na ekranie'} hint="Puste pole daje napis z danych wyjazdu."><input className="field" maxLength={120} value={params.heading ?? ''} onChange={(event) => put({ heading: event.target.value })} /></Field> : null}
+      {['chapter', 'about', 'title', 'outro'].includes(scene.type) ? <Field label="Drugi wiersz"><input className="field" maxLength={200} value={params.sub ?? ''} onChange={(event) => put({ sub: event.target.value })} /></Field> : null}
+      {legs.length > 1 ? <Field label="Przejazd"><select className="field" value={params.legId ?? legs[0]!.id} onChange={(event) => put({ legId: event.target.value })}>{legs.map((leg) => <option key={leg.id} value={leg.id}>{leg.label}</option>)}</select></Field> : null}
+      {scene.type === 'travel' ? <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" className="h-4 w-4 accent-clay" checked={params.pass ?? false} onChange={(event) => put({ pass: event.target.checked || undefined })} />Karta pokładowa przed lotem</label> : null}
+      {scene.type === 'clip' && trip ? <div className="grid gap-3 sm:grid-cols-3"><Field label="Klip"><select className="field" value={params.clipId ?? trip.clips[0]?.id} onChange={(event) => put({ clipId: event.target.value })}>{trip.clips.map((clip, i) => <option key={clip.id} value={clip.id}>Klip {i + 1}, {Math.round(clip.seconds)} s</option>)}</select></Field><Field label="Od sekundy"><input className="field" type="number" min={0} step={0.5} value={params.startS ?? ''} onChange={(event) => put({ startS: event.target.value === '' ? undefined : event.target.valueAsNumber })} /></Field><Field label="Ile sekund"><input className="field" type="number" min={1} max={30} value={params.lengthS ?? 5} onChange={(event) => put({ lengthS: event.target.value === '' ? undefined : event.target.valueAsNumber })} /></Field></div> : null}
+      {scene.type === 'photos' ? <fieldset><legend className="label">Układ</legend><div className="flex flex-wrap gap-2">{PHOTO_LAYOUTS.map((layout: PhotoLayout) => <button key={layout} type="button" aria-pressed={(params.layout ?? 'kenburns') === layout} onClick={() => put({ layout })} className={`btn ${(params.layout ?? 'kenburns') === layout ? 'border-ink bg-ink text-white hover:border-ink' : ''}`}>{{ kenburns: 'Pełny kadr', collage: 'Kolaż', polaroids: 'Polaroidy na mapie' }[layout]}</button>)}</div></fieldset> : null}
+      {choosing && pool.length > 0 ? (
+        <details>
+          <summary className="text-sm font-medium">Zdjęcia: {params.photoIds ? `wybrane ${params.photoIds.length}` : 'wybór automatyczny'}</summary>
+          <div className="mt-3 grid max-h-72 grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-1.5 overflow-auto">
+            {pool.map((photo) => {
+              const at = params.photoIds?.indexOf(photo.id) ?? -1;
+              return (
+                <button key={photo.id} type="button" aria-pressed={at >= 0} aria-label={at >= 0 ? `Zdjęcie ${at + 1} w kolejności, usuń` : 'Dodaj zdjęcie'} onClick={() => { const now = params.photoIds ?? []; const next = at >= 0 ? now.filter((id) => id !== photo.id) : [...now, photo.id].slice(-40); put({ photoIds: next.length > 0 ? next : undefined }); }} className={`relative aspect-square overflow-hidden rounded-md ${at >= 0 ? 'ring-3 ring-clay ring-inset' : ''}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={photo.thumb} alt="" loading="lazy" className={`-z-10 h-full w-full object-cover ${at >= 0 ? 'opacity-80' : ''}`} />
+                  {at >= 0 ? <span className="absolute top-1 left-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-clay px-1 text-xs font-semibold text-white">{at + 1}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+          {params.photoIds ? <button type="button" className="btn mt-2" onClick={() => put({ photoIds: undefined })}>Wróć do wyboru automatycznego</button> : null}
+        </details>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn btn-main" disabled={!changed || pending} onClick={save}>Zapisz scenę</button>
+        {changed ? <button type="button" className="btn btn-quiet" onClick={() => { setText(scene.text); setParams(scene.params); }}>Cofnij zmiany</button> : null}
+      </div>
+      <div className="flex flex-wrap items-end gap-2 border-t border-line pt-4">
+        <label className="min-w-40 flex-1"><span className="label">Dodaj scenę po tej</span><select className="field" value={adding} onChange={(event) => setAdding(event.target.value as ViewType)}>{SCENE_TYPES.filter((type) => type !== 'beat').map((type) => <option key={type} value={type}>{SCENE_LABEL[type]}</option>)}</select></label>
+        {TRIP_SCENES.has(adding) ? <label className="min-w-40 flex-1"><span className="label">Wyjazd</span><select className="field" value={target} onChange={(event) => setTarget(event.target.value)}>{trips.map((each) => <option key={each.id} value={each.id}>{each.title}</option>)}</select></label> : null}
+        <button type="button" className="btn" disabled={pending} onClick={() => act(() => addScene(film.id, scene.key, adding, target), (result) => result.value && onSelect(result.value))}>Dodaj</button>
+      </div>
+    </section>
+  );
+}
+
+function Music({ film }: { film: EditorFilm }) {
+  const router = useRouter();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [, act] = useAct();
+  async function upload(file: File) {
+    setBusy(true);
+    const answer = await fetch(`/api/films/${film.id}/muzyka`, { method: 'POST', body: file, headers: { 'x-file-name': encodeURIComponent(file.name) } }).then((response) => response.json() as Promise<{ error?: string }>).catch(() => ({ error: 'Połączenie przerwane.' }));
+    setBusy(false);
+    if (answer.error) say(answer.error, true);
+    router.refresh();
+  }
+  return (
+    <section className="card space-y-4 p-5">
+      <div className="flex flex-wrap items-center gap-2"><h2 className="mr-auto">Muzyka</h2><button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Wgrywam…' : film.music ? 'Zmień plik' : 'Dodaj plik'}</button>{film.music ? <Act className="btn btn-quiet" run={setMusic.bind(null, film.id, { remove: true })}>Usuń</Act> : null}</div>
+      {film.music ? (
+        <>
+          <p className="truncate text-sm">{film.music.name}{film.music.bpm ? `, ${Math.round(film.music.bpm)} uderzeń na minutę` : ''}</p>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Głośność"><input key={film.music.volume} type="range" min={0} max={1} step={0.05} defaultValue={film.music.volume} className="w-full accent-clay" onPointerUp={(event) => { const volume = event.currentTarget.valueAsNumber; act(() => setMusic(film.id, { volume })); }} onKeyUp={(event) => { const volume = event.currentTarget.valueAsNumber; act(() => setMusic(film.id, { volume })); }} /></Field>
+            <Field label="Zacznij od sekundy"><input key={film.music.skipS} type="number" min={0} className="field" defaultValue={film.music.skipS} onBlur={(event) => { const skipS = event.target.valueAsNumber; if (Number.isFinite(skipS) && skipS !== film.music?.skipS) act(() => setMusic(film.id, { skipS })); }} /></Field>
+          </div>
+        </>
+      ) : <p className="hint">Własny plik MP3, M4A, OGG, WAV albo FLAC. Pod lektorem sama cichnie. Jeśli chcesz film opublikować, wybierz utwór z licencją.</p>}
+      <input ref={input} type="file" accept=".mp3,.m4a,.aac,.ogg,.wav,.flac" hidden aria-label="Plik z muzyką" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = ''; }} />
+    </section>
+  );
+}

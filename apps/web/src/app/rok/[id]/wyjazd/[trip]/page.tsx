@@ -1,0 +1,101 @@
+import { arcLine, dateRange, dayMonth, FACT_SOURCE_LABEL, type LngLat, TRIP_KIND_LABEL, TRIP_KINDS } from '@film/core';
+import { facts, homeFor, legs, media, notes, people, stops, tripPeople, trips } from '@film/db';
+import { and, asc, eq, ne } from 'drizzle-orm';
+import { notFound } from 'next/navigation';
+
+import { addPerson, addStop, dropPerson, removeNote, saveTrip, setFact, setTripState, splitTrip } from '@/actions/year';
+import { MediaGrid } from '@/components/media-grid';
+import { Legs, Merge, NoteForm, Stops } from '@/components/trip-parts';
+import { Act, ActionForm, CityField, Field } from '@/components/ui';
+import { Upload } from '@/components/upload';
+import { YearMap } from '@/components/year-map';
+import { gridItems } from '@/lib/media';
+import { ownTrip } from '@/lib/server';
+
+export default async function Trip({ params }: { params: Promise<{ id: string; trip: string }> }) {
+  const { id, trip: tripId } = await params;
+  const { db, user, trip, project } = await ownTrip(tripId);
+  if (project.id !== id) notFound();
+  const [places, rides, who, known, texts, rows, others, { items, total }, home] = await Promise.all([
+    db.select().from(stops).where(eq(stops.tripId, tripId)).orderBy(asc(stops.position)),
+    db.select().from(legs).where(eq(legs.tripId, tripId)).orderBy(asc(legs.position)),
+    db.select({ id: people.id, name: people.name }).from(tripPeople).innerJoin(people, eq(people.id, tripPeople.personId)).where(eq(tripPeople.tripId, tripId)).orderBy(asc(people.name)),
+    db.select({ name: people.name }).from(people).where(eq(people.userId, user.id)),
+    db.select().from(notes).where(eq(notes.tripId, tripId)).orderBy(asc(notes.date), asc(notes.createdAt)),
+    db.select().from(facts).where(eq(facts.tripId, tripId)).orderBy(asc(facts.key)),
+    db.select({ id: trips.id, title: trips.title, start: trips.start, end: trips.end }).from(trips).where(and(eq(trips.projectId, project.id), ne(trips.state, 'rejected'))).orderBy(asc(trips.start)),
+    gridItems(db, eq(media.tripId, tripId)),
+    homeFor(db, user.id, trip.start),
+  ]);
+  const at = (stopId: string | null) => places.find((stop) => stop.id === stopId) ?? home;
+  const point = (place: { lat: number; lng: number } | null) => (place ? ([place.lng, place.lat] as LngLat) : null);
+  const lines = rides.flatMap((leg) => {
+    if (leg.track) return leg.line ? [leg.line] : [];
+    const [from, to] = [at(leg.fromStopId), at(leg.toStopId)];
+    return from && to ? [arcLine(from, to, 40)] : [];
+  });
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <h1>{trip.title}</h1><span className="text-soft">{dateRange(trip.start, trip.end)}</span>
+        {trip.state !== 'confirmed' ? <Act className="btn btn-main ml-auto" run={setTripState.bind(null, tripId, 'confirmed')}>Potwierdź wyjazd</Act> : null}
+        {trip.state !== 'rejected' ? <Act className={`btn ${trip.state === 'confirmed' ? 'ml-auto' : ''}`} run={setTripState.bind(null, tripId, 'rejected')}>Nie pokazuj w filmie</Act> : null}
+      </div>
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+        <div className="space-y-6">
+          <section className="card p-5">
+            <h2 className="mb-4">Podstawy</h2>
+            <ActionForm action={saveTrip.bind(null, tripId)} submit="Zapisz">
+              <Field label="Nazwa"><input className="field" name="title" defaultValue={trip.title} required maxLength={160} /></Field>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field label="Od"><input className="field" type="date" name="start" defaultValue={trip.start} required /></Field>
+                <Field label="Do"><input className="field" type="date" name="end" defaultValue={trip.end} required /></Field>
+                <Field label="Rodzaj"><select className="field" name="kind" defaultValue={trip.kind}>{TRIP_KINDS.map((kind) => <option key={kind} value={kind}>{TRIP_KIND_LABEL[kind]}</option>)}</select></Field>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Twoja ocena" hint="Układa ranking i nagrody."><select className="field" name="rating" defaultValue={trip.rating ?? ''}><option value="">Bez oceny</option>{[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} z 5</option>)}</select></Field>
+                <Field label="Czas w filmie"><select className="field" name="weight" defaultValue={trip.weight ?? ''}><option value="">Według długości i zdjęć</option><option value="5">Dużo</option><option value="2.5">Średnio</option><option value="0.5">Mało</option></select></Field>
+              </div>
+            </ActionForm>
+          </section>
+          <section className="card p-5">
+            <h2 className="mb-1">Notatki</h2>
+            <p className="hint mb-4">Lektor opowie tylko to, co tu zapiszesz, i to, co wynika z liczb.</p>
+            <NoteForm tripId={tripId} answered={texts.flatMap((note) => note.question ?? [])} />
+            <ul className="mt-4 divide-y divide-line">{texts.map((note) => <li key={note.id} className="flex gap-3 py-3 text-sm"><div className="min-w-0 flex-1">{note.question || note.date ? <p className="text-soft">{note.question ?? dayMonth(note.date!)}</p> : null}<p className="whitespace-pre-wrap">{note.text}</p></div><Act className="btn btn-icon" aria-label="Usuń notatkę" run={removeNote.bind(null, tripId, note.id)} ask="Usunąć tę notatkę?">×</Act></li>)}</ul>
+          </section>
+        </div>
+        <div className="space-y-6">
+          {places.length > 0 ? <YearMap className="h-72" home={point(home)} trips={places.map((stop, i) => ({ id: stop.id, title: stop.name, at: point(stop), lines: i === 0 ? lines : [] }))} /> : null}
+          <section className="card space-y-5 p-5">
+            <h2>Trasa</h2>
+            <Stops tripId={tripId} stops={places.map((stop) => ({ id: stop.id, name: stop.name, when: stop.from && stop.to ? dateRange(stop.from, stop.to) : '' }))} />
+            <ActionForm action={addStop.bind(null, tripId)} submit="Dodaj postój" quiet reset className="space-y-3"><CityField label="Nowy postój" /></ActionForm>
+            {rides.length > 0 ? <div><h3 className="mb-2 text-base">Przejazdy</h3><Legs tripId={tripId} legs={rides.map((leg) => ({ id: leg.id, from: at(leg.fromStopId)?.name ?? 'Dom', to: at(leg.toStopId)?.name ?? 'Dom', mode: leg.mode, km: leg.km, track: leg.track, name: leg.name }))} /></div> : null}
+          </section>
+          <section className="card p-5">
+            <h2 className="mb-3">Kto był</h2>
+            {who.length > 0 ? <ul className="mb-3 flex flex-wrap gap-2">{who.map((person) => <li key={person.id} className="pill gap-1 py-1 text-sm">{person.name}<Act className="px-1 text-soft hover:text-ink" aria-label={`Usuń: ${person.name}`} run={dropPerson.bind(null, tripId, person.id)}>×</Act></li>)}</ul> : null}
+            <ActionForm action={addPerson.bind(null, tripId)} submit="Dodaj osobę" quiet reset className="flex flex-wrap items-end gap-2"><input className="field min-w-0 flex-1" name="name" list="osoby" aria-label="Imię" placeholder="Imię" maxLength={80} required /><datalist id="osoby">{known.map((person) => <option key={person.name} value={person.name} />)}</datalist></ActionForm>
+          </section>
+          {rows.length > 0 ? (
+            <details className="card p-5">
+              <summary className="font-display text-xl font-semibold">Fakty dla lektora ({rows.filter((fact) => fact.state === 'confirmed').length})</summary>
+              <p className="hint mt-1 mb-3">Odrzucony fakt nie trafi do tekstów.</p>
+              <ul className="divide-y divide-line">{rows.map((fact) => <li key={fact.id} className="flex items-start gap-3 py-2 text-sm"><span className={`min-w-0 flex-1 ${fact.state === 'rejected' ? 'text-soft line-through' : ''}`}>{fact.text}</span><span className="pill">{FACT_SOURCE_LABEL[fact.source]}</span><Act className="btn btn-quiet" run={setFact.bind(null, project.id, fact.id, fact.state === 'rejected' ? 'confirmed' : 'rejected')}>{fact.state === 'rejected' ? 'Przywróć' : 'Odrzuć'}</Act></li>)}</ul>
+            </details>
+          ) : null}
+        </div>
+      </div>
+      <section className="space-y-4">
+        <h2>Zdjęcia i klipy ({total})</h2>
+        <Upload projectId={project.id} tripId={tripId} compact />
+        {items.length > 0 ? <MediaGrid items={items} trips={others.map(({ id: each, title }) => ({ id: each, title }))} /> : null}
+      </section>
+      <section className="card grid gap-6 p-5 sm:grid-cols-2">
+        <Merge tripId={tripId} others={others.filter((each) => each.id !== tripId).map((each) => ({ id: each.id, label: `${each.title}, ${dateRange(each.start, each.end)}` }))} />
+        {trip.end > trip.start ? <ActionForm action={splitTrip.bind(null, tripId)} submit="Podziel" quiet className="flex flex-wrap items-end gap-2"><label className="min-w-0 flex-1"><span className="label">Podziel: nowy wyjazd od dnia</span><input className="field" type="date" name="date" min={trip.start} max={trip.end} required /></label></ActionForm> : null}
+      </section>
+    </div>
+  );
+}

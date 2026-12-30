@@ -1,7 +1,7 @@
 'use server';
 
 import { type TravelMode, TRAVEL_MODES, TRIP_KINDS } from '@film/core';
-import { type Db, dataFile, enqueue, facts, jobs, legs, media, newId, notes, people, projects, rebuildLegs, stops, tripPeople, trips } from '@film/db';
+import { type Db, dataFile, enqueue, facts, films, jobs, legs, media, newId, notes, people, projects, rebuildLegs, stops, tripPeople, trips } from '@film/db';
 import { and, asc, eq, inArray, max } from 'drizzle-orm';
 import { rm } from 'node:fs/promises';
 import { redirect } from 'next/navigation';
@@ -32,8 +32,9 @@ export async function removeYear(projectId: string, _: Result, form: FormData): 
   return act(async () => {
     const { db, project } = await ownProject(projectId);
     if (text(form, 'confirm') !== String(project.year)) throw new Said(`Wpisz ${project.year}, żeby potwierdzić.`);
+    const mine = await db.select({ id: films.id }).from(films).where(eq(films.projectId, projectId));
     await db.delete(projects).where(eq(projects.id, projectId));
-    await rm(dataFile(`media/${projectId}`), { recursive: true, force: true });
+    for (const dir of [`media/${projectId}`, ...mine.flatMap(({ id }) => [`films/${id}`, `narration/${id}`, `music/${id}`])]) await rm(dataFile(dir), { recursive: true, force: true });
     redirect('/');
   });
 }

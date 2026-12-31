@@ -15,6 +15,13 @@
       "when": 1798725065480,
       "tag": "0001_tiresome_chronomancer",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1798739029719,
+      "tag": "0002_abandoned_paibok",
+      "breakpoints": true
     }
   ]
 }

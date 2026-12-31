@@ -280,6 +280,13 @@ export const aiRuns = mysqlTable('ai_runs', {
   createdAt: created(),
 }, (t) => [index('ai_project').on(t.projectId)]);
 
+/** Dzienny limit modelu podany przez Google przy ostatniej odmowie. */
+export const aiLimits = mysqlTable('ai_limits', {
+  model: varchar('model', { length: 80 }).primaryKey(),
+  daily: int('daily').notNull(),
+  hitAt: datetime('hit_at', { mode: 'date', fsp: 3 }).notNull(),
+});
+
 export const shareLinks = mysqlTable('share_links', {
   id: id(),
   renderId: uuid('render_id').notNull().references(() => renders.id, { onDelete: 'cascade' }),

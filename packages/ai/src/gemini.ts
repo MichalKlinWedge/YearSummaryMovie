@@ -19,13 +19,13 @@ export class AiError extends Error {
 
 export type Usage = { model: string; inputTokens: number; outputTokens: number; ok: boolean };
 /** `textModel`, `speechModel`: jedyne modele zamiast listy Google. `firstText`, `firstSpeech`: wybrane przez użytkownika, pytane przed pozostałymi. */
-export type AiConfig = { key: string; textModel?: string | undefined; speechModel?: string | undefined; firstText?: string | undefined; firstSpeech?: string | undefined; onUsage?: (usage: Usage) => void | Promise<void>; fetch?: typeof fetch };
+export type AiConfig = { key: string; textModel?: string | undefined; speechModel?: string | undefined; firstText?: string | undefined; firstSpeech?: string | undefined; onUsage?: (usage: Usage) => void | Promise<void>; /** Google odmówił, bo model wyczerpał dzienny limit zapytań (0 = nie ma go na darmowym poziomie). */ onLimit?: (model: string, daily: number) => void | Promise<void>; fetch?: typeof fetch };
 
 type Body = {
   candidates?: { content?: { parts?: { text?: string; inlineData?: { mimeType?: string; data?: string } }[] }; finishReason?: string }[];
   promptFeedback?: { blockReason?: string };
   usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
-  error?: { message?: string; details?: { '@type'?: string; violations?: { quotaId?: string }[]; retryDelay?: string }[] };
+  error?: { message?: string; details?: { '@type'?: string; violations?: { quotaId?: string; quotaValue?: string }[]; retryDelay?: string }[] };
   models?: { name?: string; displayName?: string }[];
 };
 
@@ -46,6 +46,10 @@ async function call(config: AiConfig, path: string, payload?: unknown, timeoutMs
     const daily = details.some((detail) => detail.violations?.some((each) => /per_?day/i.test(each.quotaId ?? '')));
     const free = details.some((detail) => detail.violations?.some((each) => /free_?tier/i.test(each.quotaId ?? ''))) ? ' Klucz jest na darmowym poziomie.' : '';
     const delay = Number.parseFloat(details.find((detail) => detail.retryDelay)?.retryDelay ?? '');
+    const requests = details.flatMap((detail) => detail.violations ?? []).find((each) => /requests_?per_?day/i.test(each.quotaId ?? ''));
+    const model = /^\/([^:?]+):/.exec(path)?.[1];
+    // Zerowy limit przychodzi bez `quotaValue`.
+    if (requests && model) await config.onLimit?.(decodeURIComponent(model), Number(requests.quotaValue ?? 0) || 0);
     if (daily) throw new AiError(`Wyczerpany dzienny limit Gemini.${free} Wybierz inny model w ustawieniach roku, spróbuj jutro albo włącz płatny poziom w Google AI Studio.`, undefined, true);
     throw new AiError(`Limit zapytań Gemini na minutę.${free}`, (Number.isFinite(delay) ? Math.ceil(delay) : 30) * 1000, true);
   }

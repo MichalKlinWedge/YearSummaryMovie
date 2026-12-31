@@ -47,7 +47,7 @@ describe('Gemini', () => {
     expect(names().slice(3)).toEqual(['gemini-7-flash', 'gemini-7-flash-lite']);
   });
   it('wybrany model pyta pierwszy, a po wyczerpanym limicie albo wycofaniu ruszają pozostałe', async () => {
-    const daily = { status: 429, body: { error: { details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } } };
+    const daily = { status: 429, body: { error: { details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '10' }] }] } } };
     const { config, asked } = fake([{ photos: [] }, { status: 404, body: {} }, { photos: [] }, daily, daily]);
     const names = () => asked.map(({ url }) => /models\/([^:]+)/.exec(url)![1]);
     const picture = [{ mimeType: 'image/jpeg', data: 'x' }];
@@ -55,9 +55,11 @@ describe('Gemini', () => {
     await describePhotos({ ...config, firstText: 'gemini-5-pro' }, picture);
     await describePhotos({ ...config, firstText: 'gemini-5-stary' }, picture);
     expect(names()).toEqual(['gemini-5-pro', 'gemini-5-stary', 'gemini-5-flash']);
-    const error = await speak({ ...config, speechModel: 'gemini-5-flash-tts', firstSpeech: 'gemini-5-pro-tts' }, 'Dzień dobry.', 'Sulafat').catch((each: unknown) => each);
+    const limits: [string, number][] = [];
+    const error = await speak({ ...config, speechModel: 'gemini-5-flash-tts', firstSpeech: 'gemini-5-pro-tts', onLimit: (model, limit) => void limits.push([model, limit]) }, 'Dzień dobry.', 'Sulafat').catch((each: unknown) => each);
     expect(names().slice(3)).toEqual(['gemini-5-pro-tts', 'gemini-5-flash-tts']);
     expect((error as AiError).message).toContain('Wybierz inny model');
+    expect(limits).toEqual([['gemini-5-pro-tts', 10], ['gemini-5-flash-tts', 10]]);
   });
   it('do wyboru daje tylko modele do tekstu i do mowy', async () => {
     const ids = ['gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-3.8-flash-image', 'gemini-3.5-transcribe', 'gemini-4-carbon', 'gemma-4-31b-it', 'gemini-embedding-2', 'gemini-2.5-pro-preview-tts', 'gemini-3.1-flash-tts-preview'];

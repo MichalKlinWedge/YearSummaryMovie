@@ -1,6 +1,7 @@
 export * from './schema.ts';
 export * from './client.ts';
 export * from './queue.ts';
+export * from './quota.ts';
 export * from './load.ts';
 export * from './legs.ts';
 export * from './paths.ts';

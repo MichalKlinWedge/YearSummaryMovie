@@ -64,21 +64,29 @@ export default async function Year({ params }: { params: Promise<{ id: string }>
             const href = `/rok/${project.id}/wyjazd/${trip.id}`;
             const first = trip.legs.find((leg) => !leg.track);
             const crew = who.filter((person) => person.tripId === trip.id);
+            const shots = [...trip.photos].sort((a, b) => b.score - a.score).slice(0, 3);
             return (
               <article key={trip.id} id={`w-${trip.id}`} className={`card scroll-mt-4 overflow-hidden sm:flex ${proposed ? 'border-dashed border-clay' : ''}`}>
-                <Link href={href} tabIndex={-1} aria-hidden className="grid h-36 shrink-0 grid-cols-3 gap-0.5 bg-sand sm:h-auto sm:w-64 sm:grid-cols-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {[...trip.photos].sort((a, b) => b.score - a.score).slice(0, 3).map((photo, i) => <img key={photo.id} src={photo.url.replace('film.jpg', 'thumb.jpg')} alt="" loading="lazy" className={`h-full w-full object-cover ${i === 0 ? 'sm:col-span-2' : ''} sm:max-h-24`} />)}
+                <Link href={href} tabIndex={-1} aria-hidden className="relative block h-36 shrink-0 bg-sand sm:h-auto sm:min-h-36 sm:w-64">
+                  {/* Poza układem, żeby wysokość karty wynikała z treści, a zdjęcia zawsze wypełniały ją bez przerw. */}
+                  <span className="absolute inset-0 grid auto-cols-fr grid-flow-col grid-rows-1 gap-0.5 sm:auto-rows-fr sm:grid-flow-row sm:grid-cols-2 sm:grid-rows-none">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {shots.map((photo, i) => <img key={photo.id} src={photo.url.replace('film.jpg', 'thumb.jpg')} alt="" loading="lazy" className={`h-full min-h-0 w-full min-w-0 object-cover ${i === 0 || shots.length === 2 ? 'sm:col-span-2' : ''}`} />)}
+                  </span>
                 </Link>
                 <div className="relative flex min-w-0 flex-1 flex-col gap-2 p-4">
                   {first ? <span title={TRAVEL_LABEL[first.mode]} className="absolute top-3 right-4 text-clay"><VehicleIcon mode={first.mode} className="h-9 w-9" /></span> : null}
                   <div className={`flex flex-wrap items-baseline gap-x-3 ${first ? 'pr-12' : ''}`}><h2><Link href={href} className="hover:underline">{trip.title}</Link></h2><span className="text-sm text-soft">{dateRange(trip.start, trip.end)}, {counted(daysBetween(trip.start, trip.end), 'dzień', 'dni', 'dni')}</span></div>
                   <p className="text-sm">{trip.stops.map((stop) => stop.name).join(' → ') || 'Bez miejsca na mapie'}{first ? ` · ${TRAVEL_LABEL[first.mode]}, ${counted(first.km, 'kilometr', 'kilometry', 'kilometrów')}` : ''}</p>
-                  <p className="flex flex-wrap gap-1.5">{trip.kind === 'inne' ? null : <span className="pill">{TRIP_KIND_LABEL[trip.kind]}</span>}<span className="pill">{counted(trip.photos.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}</span>{trip.notes.length > 0 ? <span className="pill">{counted(trip.notes.length, 'notatka', 'notatki', 'notatek')}</span> : null}{trip.rating ? <span className="pill">ocena {trip.rating} z 5</span> : null}</p>
-                  {crew.length > 0 ? <ul aria-label="Uczestnicy" className="flex flex-wrap gap-1.5">{crew.map((person) => <li key={person.id} className="pill border border-line bg-sheet">{person.name}</li>)}</ul> : null}
-                  <div className="mt-auto flex flex-wrap gap-2 pt-1">
-                    {proposed ? <><Act className="btn btn-main" run={setTripState.bind(null, trip.id, 'confirmed')}>Potwierdź</Act><Act className="btn" run={setTripState.bind(null, trip.id, 'rejected')}>To nie wyjazd</Act></> : null}
-                    <Link href={href} className="btn">{trip.notes.length === 0 ? 'Popraw i opisz' : 'Otwórz'}</Link>
+                  <div className="mt-auto flex flex-wrap items-end gap-2">
+                    <div className="min-w-32 flex-1 space-y-2">
+                      <p className="flex flex-wrap gap-1.5">{trip.kind === 'inne' ? null : <span className="pill">{TRIP_KIND_LABEL[trip.kind]}</span>}<span className="pill">{counted(trip.photos.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}</span>{trip.notes.length > 0 ? <span className="pill">{counted(trip.notes.length, 'notatka', 'notatki', 'notatek')}</span> : null}{trip.rating ? <span className="pill">ocena {trip.rating} z 5</span> : null}</p>
+                      {crew.length > 0 ? <ul aria-label="Uczestnicy" className="flex flex-wrap gap-1.5">{crew.map((person) => <li key={person.id} className="pill border border-line bg-sheet">{person.name}</li>)}</ul> : null}
+                    </div>
+                    <div className="ml-auto flex flex-wrap justify-end gap-2">
+                      {proposed ? <><Act className="btn btn-main" run={setTripState.bind(null, trip.id, 'confirmed')}>Potwierdź</Act><Act className="btn" run={setTripState.bind(null, trip.id, 'rejected')}>To nie wyjazd</Act></> : null}
+                      <Link href={href} className="btn">{trip.notes.length === 0 ? 'Popraw i opisz' : 'Otwórz'}</Link>
+                    </div>
                   </div>
                 </div>
               </article>

@@ -116,6 +116,7 @@ export async function saveScene(filmId: string, sceneId: string, input: z.input<
     await db.update(scenes).set({ ...(change.text === undefined ? {} : { text: change.text.trim(), locked: true, factIds: [] }), ...(change.locked === undefined ? {} : { locked: change.locked }), ...(change.params ? { params: change.params } : {}) }).where(and(eq(scenes.id, sceneId), eq(scenes.filmId, filmId)));
   });
 }
+/** Nowa scena po `afterId`, a z `null` na początku filmu. */
 export async function addScene(filmId: string, afterId: string | null, type: ViewType, tripId?: string): Promise<Result> {
   return act(async () => {
     const { db, project } = await ownFilm(filmId);
@@ -126,7 +127,9 @@ export async function addScene(filmId: string, afterId: string | null, type: Vie
     }
     const id = newId();
     const order = (await loadStory(db, filmId)).map((scene) => scene.key);
-    order.splice(afterId ? order.indexOf(afterId) + 1 : order.length, 0, id);
+    const after = afterId === null ? -1 : order.indexOf(afterId);
+    // Scena, po której miała stanąć nowa, mogła zniknąć w innej karcie: wtedy na koniec.
+    order.splice(afterId !== null && after < 0 ? order.length : after + 1, 0, id);
     await db.insert(scenes).values({ id, filmId, position: 0, type: kind, tripId: TRIP_SCENES.has(kind) ? tripId! : null, params: kind === 'chapter' ? { heading: 'Rozdział' } : {}, text: '', factIds: [] });
     await renumber(db, order);
     return { value: id };

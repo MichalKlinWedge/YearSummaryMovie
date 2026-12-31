@@ -1,6 +1,6 @@
 'use client';
 
-import { type FilmProps, framesOf, PHOTO_LAYOUTS, type PhotoLayout, SCENE_LABEL, SCENE_TYPES, type SceneParams, type StoryScene, type TextIssue, TRIP_SCENES, type ViewType } from '@film/core';
+import { type FilmProps, framesOf, PHOTO_LAYOUTS, type PhotoLayout, SCENE_LABEL, type SceneParams, type StoryScene, type TextIssue, type ViewType } from '@film/core';
 import type { PlayerRef } from '@remotion/player';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
@@ -14,8 +14,9 @@ import { Act, ActionForm, Field, say, useAct } from './ui';
 
 const Preview = dynamic(() => import('./preview'), { ssr: false, loading: () => <div className="aspect-video animate-pulse rounded-lg bg-sand" /> });
 
-type EditorScene = StoryScene & { ms: number; dropped: boolean; unvoiced: boolean; issues: TextIssue[]; facts: { id: string; text: string; used: boolean }[] };
+type EditorScene = StoryScene & { ms: number; dropped: boolean; unvoiced: boolean; /** Jest nagranie obecnego tekstu obecnym głosem. */ voiced: boolean; issues: TextIssue[]; facts: { id: string; text: string; used: boolean }[] };
 type EditorTrip = { id: string; title: string; photos: { id: string; thumb: string }[]; clips: { id: string; seconds: number }[]; legs: { id: string; track: boolean; label: string; first: boolean }[] };
+type Addable = { type: ViewType; tripIds: string[] | null }[];
 type EditorFilm = Options & { id: string; name: string; kind: 'film' | 'short'; music: { name: string; volume: number; skipS: number; bpm: number | null; own: boolean } | null };
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
@@ -23,11 +24,14 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.ro
 const FORM = 'scenariusz';
 const HEADED: ReadonlySet<ViewType> = new Set(['title', 'chapter', 'card', 'photos', 'track', 'clip', 'stats', 'star', 'countries', 'awards', 'about', 'next', 'outro', 'mosaic']);
 
-export function Editor({ film, props, seconds, scenes, trips, choices, voices, ai }: { film: EditorFilm; props: FilmProps; seconds: number; scenes: EditorScene[]; trips: EditorTrip[]; /** Wszystkie wyjazdy roku, także spoza filmu. */ choices: TripChoice[]; voices: readonly { name: string; label: string }[]; ai: boolean }) {
+export function Editor({ film, props, seconds, scenes, trips, choices, addable, voices, ai }: { film: EditorFilm; props: FilmProps; seconds: number; scenes: EditorScene[]; trips: EditorTrip[]; /** Wszystkie wyjazdy roku, także spoza filmu. */ choices: TripChoice[]; addable: Addable; voices: readonly { name: string; label: string }[]; ai: boolean }) {
   const player = useRef<PlayerRef>(null);
   const [selected, setSelected] = useState(scenes[0]?.key ?? null);
   const [dragged, setDragged] = useState<string | null>(null);
   const [unsaved, setUnsaved] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const list = useRef<HTMLOListElement>(null);
+  const added = useRef<string | null>(null);
   const router = useRouter();
   const [, act] = useAct();
   const scene = scenes.find((each) => each.key === selected) ?? scenes[0];
@@ -49,6 +53,18 @@ export function Editor({ film, props, seconds, scenes, trips, choices, voices, a
     // Kawałek za początkiem, żeby zamiast wejścia widać było scenę.
     if (at !== undefined) player.current?.seekTo(at + 24);
   };
+  const label = (each: EditorScene) => `${SCENE_LABEL[each.type]}${each.tripId ? `: ${names.get(each.tripId) ?? 'usunięty wyjazd'}` : each.params.heading ? `: ${each.params.heading}` : ''}`;
+  const remove = (each: EditorScene, i: number) => {
+    if (!window.confirm(`Usunąć scenę ${i + 1} (${label(each)})${each.text ? ' razem z tekstem' : ''}?`)) return;
+    if (each.key === scene?.key) setSelected((scenes[i + 1] ?? scenes[i - 1])?.key ?? null);
+    act(() => removeScene(film.id, each.key));
+  };
+  // Nowa scena pojawia się na liście dopiero po odświeżeniu danych.
+  useEffect(() => {
+    if (!added.current || !scenes.some((each) => each.key === added.current)) return;
+    list.current?.querySelector(`[data-scene="${added.current}"]`)?.scrollIntoView({ block: 'nearest' });
+    added.current = null;
+  }, [scenes, selected]);
   const save = async (state: Awaited<ReturnType<typeof saveFilm>>, form: FormData) => {
     const result = await saveFilm(film.id, state, form);
     if (!result?.value) return result;
@@ -70,25 +86,32 @@ export function Editor({ film, props, seconds, scenes, trips, choices, voices, a
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <div className="space-y-6">
           <div className="overflow-hidden rounded-xl bg-ink">{props.scenes.length > 0 ? <Preview props={stable} player={player} /> : <p className="p-8 text-center text-sm text-white">Dodaj pierwszą scenę.</p>}</div>
-          {scene && !short ? <ScenePanel key={`${scene.key}${scene.text}${JSON.stringify(scene.params)}${scene.locked}`} film={film} scene={scene} trip={trips.find((trip) => trip.id === scene.tripId)} trips={trips} ai={ai} onSelect={setSelected} onUnsaved={setUnsaved} /> : null}
+          {scene && !short ? <ScenePanel key={`${scene.key}${scene.text}${JSON.stringify(scene.params)}${scene.locked}`} film={film} scene={scene} trip={trips.find((trip) => trip.id === scene.tripId)} trips={trips} ai={ai} onRemove={() => remove(scene, scenes.indexOf(scene))} onUnsaved={setUnsaved} /> : null}
         </div>
         <div className="space-y-6">
           {short ? null : (
             <section className="card">
               <div className="flex flex-wrap items-center gap-2 border-b border-line p-4">
                 <h2 className="mr-auto">Sceny ({scenes.length})</h2>
+                <button type="button" className="btn" aria-expanded={adding} onClick={() => setAdding(!adding)}>Dodaj scenę</button>
                 <Act run={writeTexts.bind(null, film.id, undefined)} ask="Napisać od nowa teksty wszystkich niezatwierdzonych scen?">Napisz teksty</Act>
                 <Act className="btn" disabled={unvoiced === 0 || !ai} title={ai ? undefined : 'Lektor potrzebuje klucza GEMINI_API_KEY w pliku .env'} run={makeVoice.bind(null, film.id)}>{unvoiced > 0 ? `Nagraj lektora (${unvoiced})` : 'Lektor nagrany'}</Act>
               </div>
-              <ol className="max-h-[34rem] overflow-y-auto p-2">
+              {adding ? <AddScene film={film} scenes={scenes} label={label} current={scene} trips={trips} addable={addable} unsaved={unsaved} onClose={() => setAdding(false)} onAdded={(key) => { added.current = key; setSelected(key); setAdding(false); }} /> : null}
+              {scenes.length === 0 ? <p className="hint p-4">Film nie ma scen. Dodaj pierwszą albo użyj „Ułóż sceny od nowa” w ustawieniach filmu.</p> : null}
+              <ol ref={list} className="max-h-[34rem] overflow-y-auto p-2">
                 {scenes.map((each, i) => (
-                  <li key={each.key} draggable onDragStart={() => setDragged(each.key)} onDragOver={(event) => event.preventDefault()} onDrop={() => { if (dragged && dragged !== each.key) act(() => moveScene(film.id, dragged, i)); setDragged(null); }} className={dragged === each.key ? 'opacity-40' : ''}>
-                    <button type="button" aria-current={each.key === scene?.key ? 'true' : undefined} onClick={() => pick(each.key)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm ${each.key === scene?.key ? 'bg-sand' : 'hover:bg-paper'} ${each.dropped ? 'text-soft' : ''}`}>
+                  <li key={each.key} data-scene={each.key} draggable onDragStart={() => setDragged(each.key)} onDragOver={(event) => event.preventDefault()} onDrop={() => { if (dragged && dragged !== each.key) act(() => moveScene(film.id, dragged, i)); setDragged(null); }} className={`flex items-center gap-1 ${dragged === each.key ? 'opacity-40' : ''}`}>
+                    <button type="button" aria-current={each.key === scene?.key ? 'true' : undefined} onClick={() => pick(each.key)} className={`flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-2 text-left text-sm ${each.key === scene?.key ? 'bg-sand' : 'hover:bg-paper'} ${each.dropped ? 'text-soft' : ''}`}>
                       <span className="w-6 text-right text-xs text-soft tabular-nums">{i + 1}</span>
-                      <span className="min-w-0 flex-1"><span className="block truncate font-medium">{SCENE_LABEL[each.type]}{each.tripId ? `: ${names.get(each.tripId) ?? 'usunięty wyjazd'}` : each.params.heading ? `: ${each.params.heading}` : ''}</span>{each.text ? <span className="block truncate text-soft">{each.text}</span> : null}</span>
-                      {each.dropped ? <span className="pill">{each.tripId && !trips.some((trip) => trip.id === each.tripId) ? 'poza filmem' : 'brak danych'}</span> : each.issues.some((issue) => issue.level === 'error') ? <span className="pill bg-clay text-white">sprawdź</span> : each.locked ? <span className="pill">zatwierdzone</span> : null}
+                      <span className="min-w-0 flex-1"><span className="block truncate font-medium">{label(each)}</span>{each.text ? <span className="block truncate text-soft">{each.text}</span> : null}</span>
+                      <span className="flex shrink-0 flex-col items-end gap-1">
+                        {each.dropped ? <span className="pill">{each.tripId && !trips.some((trip) => trip.id === each.tripId) ? 'poza filmem' : 'brak danych'}</span> : each.issues.some((issue) => issue.level === 'error') ? <span className="pill bg-clay text-white">sprawdź</span> : each.locked ? <span className="pill">zatwierdzone</span> : null}
+                        {each.voiced ? <span className="pill bg-sea text-white">nagrane</span> : each.unvoiced ? <span className="pill">do nagrania</span> : null}
+                      </span>
                       <span className="text-xs text-soft tabular-nums">{clock(each.ms / 1000)}</span>
                     </button>
+                    <button type="button" className="btn btn-quiet btn-icon" aria-label={`Usuń scenę ${i + 1}: ${label(each)}`} title="Usuń scenę" onClick={() => remove(each, i)}>×</button>
                   </li>
                 ))}
               </ol>
@@ -99,7 +122,7 @@ export function Editor({ film, props, seconds, scenes, trips, choices, voices, a
             <summary className="font-display text-xl font-semibold">Ustawienia filmu</summary>
             <ActionForm id={FORM} action={save} submit="Zapisz" className="mt-4 space-y-4"><FilmOptions key={JSON.stringify(film.tripIds)} value={film} trips={choices} voices={voices} short={short} /></ActionForm>
             <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-4">
-              {short ? <Act run={writeTexts.bind(null, film.id, undefined)} disabled={!ai}>Napisy od AI</Act> : <Act run={relayFilm.bind(null, film.id)} ask="Ułożyć sceny od nowa według sposobu opowieści i długości? Zatwierdzone teksty zostaną tam, gdzie scena się powtórzy.">Ułóż sceny od nowa</Act>}
+              {short ? <Act run={writeTexts.bind(null, film.id, undefined)} disabled={!ai}>Napisy od AI</Act> : <Act run={relayFilm.bind(null, film.id)} ask="Ułożyć sceny od nowa według sposobu opowieści i długości? Zatwierdzone teksty zostaną tam, gdzie scena się powtórzy, a sceny dodane ręcznie i własna kolejność znikną.">Ułóż sceny od nowa</Act>}
               <Act className="btn btn-quiet" run={removeFilm.bind(null, film.id)} ask="Usunąć ten scenariusz razem z nagraniami i gotowymi plikami?">Usuń scenariusz</Act>
             </div>
           </details>
@@ -109,11 +132,9 @@ export function Editor({ film, props, seconds, scenes, trips, choices, voices, a
   );
 }
 
-function ScenePanel({ film, scene, trip, trips, ai, onSelect, onUnsaved }: { film: EditorFilm; scene: EditorScene; trip: EditorTrip | undefined; trips: EditorTrip[]; ai: boolean; onSelect: (key: string) => void; onUnsaved: (unsaved: boolean) => void }) {
+function ScenePanel({ film, scene, trip, trips, ai, onRemove, onUnsaved }: { film: EditorFilm; scene: EditorScene; trip: EditorTrip | undefined; trips: EditorTrip[]; ai: boolean; onRemove: () => void; onUnsaved: (unsaved: boolean) => void }) {
   const [text, setText] = useState(scene.text);
   const [params, setParams] = useState<SceneParams>(scene.params);
-  const [adding, setAdding] = useState<ViewType>('photos');
-  const [target, setTarget] = useState((trip ?? trips[0])?.id ?? '');
   const [pending, act] = useAct();
   const put = (change: { [K in keyof SceneParams]?: SceneParams[K] | undefined }) => setParams((old) => Object.fromEntries(Object.entries({ ...old, ...change }).filter(([, value]) => value !== undefined && value !== '')) as SceneParams);
   const changed = text !== scene.text || JSON.stringify(params) !== JSON.stringify(scene.params);
@@ -135,11 +156,12 @@ function ScenePanel({ film, scene, trip, trips, ai, onSelect, onUnsaved }: { fil
     <section className="card space-y-5 p-5">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto">{SCENE_LABEL[scene.type]}{trip ? `: ${trip.title}` : ''}</h2>
-        <Act className="btn btn-quiet" run={removeScene.bind(null, film.id, scene.key)} ask="Usunąć tę scenę?">Usuń scenę</Act>
+        <button type="button" className="btn btn-quiet" onClick={onRemove}>Usuń scenę</button>
       </div>
       {scene.dropped ? <p className="text-sm text-clay-deep">Ta scena nie pokaże się w filmie, {scene.tripId && !trip ? 'bo jej wyjazdu nie ma w tym filmie' : 'bo brakuje do niej danych'}.</p> : null}
       <div>
         <Field label="Tekst lektora"><textarea className="field" rows={4} maxLength={3000} value={text} onChange={(event) => setText(event.target.value)} placeholder="Bez tekstu scena idzie z samą muzyką." /></Field>
+        {scene.voiced || scene.unvoiced ? <p className="mt-2 text-sm text-soft">{text.trim() !== scene.text.trim() ? 'Po zapisaniu zmienionego tekstu lektora trzeba nagrać od nowa.' : scene.voiced ? 'Lektor nagrany.' : 'Lektor jeszcze nienagrany.'}</p> : null}
         <ul className="mt-2 space-y-1 text-sm">{text === scene.text ? scene.issues.map((issue) => <li key={issue.text} className={issue.level === 'error' ? 'font-medium text-clay-deep' : 'text-soft'}>{issue.text}</li>) : null}</ul>
         <div className="mt-2 flex flex-wrap gap-2">
           <Act run={writeTexts.bind(null, film.id, scene.key)} {...(scene.locked ? { ask: 'Zastąpić zatwierdzony tekst nowym?' } : {})}>{ai ? 'Napisz od nowa z AI' : 'Napisz z faktów'}</Act>
@@ -175,12 +197,33 @@ function ScenePanel({ film, scene, trip, trips, ai, onSelect, onUnsaved }: { fil
         <button type="button" className="btn" disabled={!changed || pending} onClick={save}>Zapisz scenę</button>
         {changed ? <button type="button" className="btn btn-quiet" onClick={() => { setText(scene.text); setParams(scene.params); }}>Cofnij zmiany</button> : null}
       </div>
-      <div className="flex flex-wrap items-end gap-2 border-t border-line pt-4">
-        <label className="min-w-40 flex-1"><span className="label">Dodaj scenę po tej</span><select className="field" value={adding} onChange={(event) => setAdding(event.target.value as ViewType)}>{SCENE_TYPES.filter((type) => type !== 'beat').map((type) => <option key={type} value={type}>{SCENE_LABEL[type]}</option>)}</select></label>
-        {TRIP_SCENES.has(adding) ? <label className="min-w-40 flex-1"><span className="label">Wyjazd</span><select className="field" value={target} onChange={(event) => setTarget(event.target.value)}>{trips.map((each) => <option key={each.id} value={each.id}>{each.title}</option>)}</select></label> : null}
-        <button type="button" className="btn" disabled={pending} onClick={() => act(() => addScene(film.id, scene.key, adding, target), (result) => result.value && onSelect(result.value))}>Dodaj</button>
-      </div>
     </section>
+  );
+}
+
+/** Lista podaje tylko sceny i wyjazdy, do których są dane. */
+function AddScene({ film, scenes, label, current, trips, addable, unsaved, onClose, onAdded }: { film: EditorFilm; scenes: EditorScene[]; label: (scene: EditorScene) => string; current: EditorScene | undefined; trips: EditorTrip[]; addable: Addable; unsaved: boolean; onClose: () => void; onAdded: (key: string) => void }) {
+  const [type, setType] = useState<ViewType>(addable.some((each) => each.type === 'photos') ? 'photos' : 'chapter');
+  // Bez wyboru: wyjazd i miejsce zaznaczonej sceny.
+  const [chosenTrip, setTrip] = useState<string | null>(null);
+  const [chosenAfter, setAfter] = useState<string | null>(null);
+  const trip = chosenTrip ?? current?.tripId;
+  const after = chosenAfter === '' || scenes.some((each) => each.key === chosenAfter) ? chosenAfter! : (current?.key ?? '');
+  const [pending, act] = useAct();
+  const tripIds = addable.find((each) => each.type === type)?.tripIds ?? null;
+  const fitting = trips.filter((each) => tripIds?.includes(each.id));
+  const tripId = fitting.some((each) => each.id === trip) ? trip! : fitting[0]?.id;
+  return (
+    <div className="space-y-3 border-b border-line p-4">
+      <Field label="Rodzaj sceny"><select className="field" value={type} onChange={(event) => setType(event.target.value as ViewType)}>{addable.map((each) => <option key={each.type} value={each.type}>{SCENE_LABEL[each.type]}</option>)}</select></Field>
+      {tripIds ? <Field label="Wyjazd"><select className="field" value={tripId} onChange={(event) => setTrip(event.target.value)}>{fitting.map((each) => <option key={each.id} value={each.id}>{each.title}</option>)}</select></Field> : null}
+      <Field label="Miejsce w filmie"><select className="field" value={after} onChange={(event) => setAfter(event.target.value)}><option value="">Na początku</option>{scenes.map((each, i) => <option key={each.key} value={each.key}>Po scenie {i + 1}. {label(each)}</option>)}</select></Field>
+      <p className="hint">{unsaved ? 'Najpierw zapisz albo cofnij zmiany w otwartej scenie.' : 'Tekst, napisy i zdjęcia ustawisz w panelu sceny pod podglądem.'}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn" disabled={pending || unsaved} onClick={() => act(() => addScene(film.id, after || null, type, tripIds ? tripId : undefined), (result) => result.value && onAdded(result.value))}>Dodaj</button>
+        <button type="button" className="btn btn-quiet" onClick={onClose}>Anuluj</button>
+      </div>
+    </div>
   );
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { alongArc, arcLine, beatView, checkNarration, computedFacts, CONCEPTS, conceptPicks, dateRange, detectTrips, distanceKm, factsOf, FILM_LENGTHS, nearestAirport, numbersIn, onlyTrips, pickPhotos, plainNarration, plural, readGpx, readPoint, sceneFacts, sceneMs, sceneView, type Shot, sliceLine, storyboard, subtitleLines, yearAwards, yearStats } from '../index.ts';
+import { alongArc, arcLine, beatView, checkNarration, computedFacts, CONCEPTS, conceptPicks, dateRange, detectTrips, distanceKm, factsOf, FILM_LENGTHS, nearestAirport, numbersIn, onlyTrips, pickPhotos, plainNarration, plural, readGpx, readPoint, sceneChoices, sceneFacts, sceneMs, sceneView, type Shot, sliceLine, storyboard, subtitleLines, yearAwards, yearStats } from '../index.ts';
 import { sample } from './fixture.ts';
 
 const home = { name: 'Wrocław', lat: 51.11, lng: 17.03 };
@@ -127,6 +127,15 @@ describe('scenariusz', () => {
       });
     }
   }
+  it('do dodania są tylko sceny, które dadzą obraz', () => {
+    const choices = sceneChoices(sample);
+    const types = choices.map((each) => each.type);
+    expect(types).toEqual(expect.arrayContaining(['title', 'chapter', 'photos', 'outro']));
+    expect(types).not.toContain('beat');
+    expect(types).not.toContain('clip');
+    expect(choices.find((each) => each.type === 'track')!.tripIds).toEqual(['tatry']);
+    expect(choices.find((each) => each.type === 'stats')!.tripIds).toBeNull();
+  });
   it('tekst zastępczy przechodzi własną kontrolę', () => {
     const facts = computedFacts(sample).map((fact, i) => ({ ...fact, id: String(i), state: 'confirmed' as const }));
     for (const scene of storyboard(sample, { concept: 'kronika', lengthS: 300, format: '16:9', theme: 'atlas', tone: 'cieply' })) {

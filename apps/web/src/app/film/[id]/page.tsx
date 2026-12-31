@@ -1,5 +1,5 @@
 import { VOICES } from '@film/ai';
-import { checkNarration, factsOf, filmFrames, FPS, onlyTrips, outboundLeg, sceneFacts, TRAVEL_LABEL } from '@film/core';
+import { checkNarration, factsOf, filmFrames, FPS, onlyTrips, outboundLeg, sceneChoices, sceneFacts, TRAVEL_LABEL } from '@film/core';
 import { activity, filmVersions, loadFacts, loadFilm, loadYear, renders, shareLinks } from '@film/db';
 import { and, desc, eq, gt, inArray } from 'drizzle-orm';
 import type { Metadata } from 'next';
@@ -38,10 +38,11 @@ export default async function FilmPage({ params }: Props) {
         ai={Boolean(process.env.GEMINI_API_KEY)}
         voices={VOICES}
         choices={choices}
+        addable={sceneChoices(data)}
         scenes={story.map((scene) => {
           const usable = sceneFacts(scene, facts);
           return {
-            ...scene, ms: shown.get(scene.key)?.ms ?? 0, dropped: dropped.includes(scene.key), unvoiced: missingVoice.includes(scene.key),
+            ...scene, ms: shown.get(scene.key)?.ms ?? 0, dropped: dropped.includes(scene.key), unvoiced: missingVoice.includes(scene.key), voiced: Boolean(shown.get(scene.key)?.audio),
             // Scena „O miejscu” może mówić rzeczy spoza faktów, ale liczby nadal muszą się zgadzać.
             issues: checkNarration(scene.text, usable, extra).filter((issue) => scene.type !== 'about' || issue.level === 'error'),
             facts: usable.map((fact) => ({ id: fact.id, text: fact.text, used: scene.factIds.includes(fact.id) })),

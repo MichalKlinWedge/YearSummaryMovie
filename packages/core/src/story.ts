@@ -153,6 +153,15 @@ export function sceneView(scene: Pick<StoryScene, 'type' | 'tripId' | 'params'>,
   }
 }
 
+/** Sceny, które da się dodać przy obecnych danych. `tripIds`: wyjazdy, do których scena pasuje, a `null` dla scen o całym roku. */
+export function sceneChoices(data: YearData): { type: ViewType; tripIds: string[] | null }[] {
+  return SCENE_TYPES.flatMap((type): { type: ViewType; tripIds: string[] | null }[] => {
+    if (!TRIP_SCENES.has(type)) return sceneView({ type, params: {} }, data) ? [{ type, tripIds: null }] : [];
+    const tripIds = data.trips.filter((trip) => sceneView({ type, tripId: trip.id, params: {} }, data)).map((trip) => trip.id);
+    return tripIds.length > 0 ? [{ type, tripIds }] : [];
+  });
+}
+
 const optionalImage = (found: FilmImage | undefined) => (found ? { image: found } : {});
 const plain = (count: number, one: string, few: string, many: string) => counted(count, one, few, many).replace(/^[\d ,]+ /, '');
 

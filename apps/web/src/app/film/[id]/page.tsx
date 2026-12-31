@@ -1,5 +1,5 @@
 import { VOICES } from '@film/ai';
-import { checkNarration, filmFrames, FPS, outboundLeg, sceneFacts, TRAVEL_LABEL } from '@film/core';
+import { checkNarration, factsOf, filmFrames, FPS, onlyTrips, outboundLeg, sceneFacts, TRAVEL_LABEL } from '@film/core';
 import { activity, filmVersions, loadFacts, loadFilm, loadYear, renders, shareLinks } from '@film/db';
 import { and, desc, eq, gt, inArray } from 'drizzle-orm';
 import type { Metadata } from 'next';
@@ -8,7 +8,7 @@ import { Activity } from '@/components/activity';
 import { Editor } from '@/components/editor';
 import { Renders } from '@/components/renders';
 import { Shell } from '@/components/shell';
-import { ownFilm, webUrls } from '@/lib/server';
+import { ownFilm, tripChoices, webUrls } from '@/lib/server';
 
 type Props = { params: Promise<{ id: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -18,12 +18,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function FilmPage({ params }: Props) {
   const { db, project, film: row } = await ownFilm((await params).id);
   const urls = webUrls(row.id);
-  const data = await loadYear(db, project.id, urls);
-  const [{ film, story, props, missingVoice, dropped }, facts, files, jobs] = await Promise.all([
+  const data = onlyTrips(await loadYear(db, project.id, urls), row.tripIds);
+  const [{ film, story, props, missingVoice, dropped }, known, files, jobs, choices] = await Promise.all([
     loadFilm(db, row.id, urls, { data }), loadFacts(db, project.id),
     db.select({ render: renders, number: filmVersions.number }).from(renders).innerJoin(filmVersions, eq(filmVersions.id, renders.versionId)).where(eq(renders.filmId, row.id)).orderBy(desc(renders.createdAt)),
-    activity(db, project.id),
+    activity(db, project.id), tripChoices(db, project.id),
   ]);
+  const facts = factsOf(known, data);
   const shared = files.length > 0 ? await db.select({ renderId: shareLinks.renderId, until: shareLinks.expiresAt }).from(shareLinks).where(and(inArray(shareLinks.renderId, files.map((each) => each.render.id)), gt(shareLinks.expiresAt, new Date()))) : [];
   const extra = [String(project.year), String(project.year + 1), film.title, data.home.name];
   const shown = new Map(props.scenes.map((scene) => [scene.key, scene]));
@@ -31,11 +32,12 @@ export default async function FilmPage({ params }: Props) {
     <Shell crumbs={[{ href: `/rok/${project.id}`, label: project.title }, { href: `/rok/${project.id}/filmy`, label: 'Filmy' }]}>
       <Activity projectId={project.id} first={jobs} />
       <Editor
-        film={{ id: film.id, kind: film.kind, title: film.title, concept: film.concept, lengthS: film.lengthS, format: film.format, tone: film.tone, voice: film.voice, theme: film.theme, subtitles: film.subtitles, music: film.music ? { name: film.music.name, volume: film.music.volume, skipS: film.music.skipS, bpm: film.music.bpm } : null }}
+        film={{ id: film.id, kind: film.kind, title: film.title, concept: film.concept, lengthS: film.lengthS, format: film.format, tone: film.tone, voice: film.voice, theme: film.theme, subtitles: film.subtitles, tripIds: film.tripIds, music: film.music ? { name: film.music.name, volume: film.music.volume, skipS: film.music.skipS, bpm: film.music.bpm, own: !film.music.mood } : null }}
         props={props}
         seconds={filmFrames(props.scenes) / FPS}
         ai={Boolean(process.env.GEMINI_API_KEY)}
         voices={VOICES}
+        choices={choices}
         scenes={story.map((scene) => {
           const usable = sceneFacts(scene, facts);
           return {

@@ -197,7 +197,9 @@ export const films = mysqlTable('films', {
   voice: varchar('voice', { length: 40 }).notNull(),
   theme: mysqlEnum('theme', THEMES).notNull(),
   subtitles: boolean('subtitles').notNull().default(true),
-  music: json('music').$type<{ file: string; name: string; volume: number; skipS: number; bpm: number | null } | null>(),
+  music: json('music').$type<{ file: string; name: string; volume: number; skipS: number; bpm: number | null; /** Nastrój podkładu od aplikacji; brak przy własnym pliku. */ mood?: string } | null>(),
+  /** Wyjazdy wybrane do filmu; `null` = wszystkie potwierdzone, także dodane później. */
+  tripIds: json('trip_ids').$type<string[] | null>(),
   createdAt: created(),
   updatedAt: updated(),
 }, (t) => [index('films_project').on(t.projectId)]);

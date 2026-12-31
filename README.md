@@ -7,8 +7,10 @@ Aplikacja webowa, która z rocznych zdjęć, klipów, śladów GPX i notatek sk�
 - **Znajduje wyjazdy** po dacie i miejscu zdjęć: noclegi, trasę, środek transportu. Ty je potwierdzasz, poprawiasz, łączysz albo dzielisz.
 - **Przyjmuje** pojedyncze pliki, całe foldery, ZIP z Google Takeout, klipy, GPX i plik roku z Expedition Plannera.
 - **Dobiera sposób opowieści** do materiału: kronika, rok w liczbach, atlas i inne.
+- **Robi kilka wersji filmu.** Do każdego wybierasz wyjazdy, także jednym kliknięciem w osobę; liczby i teksty dotyczą tylko wybranych.
 - **Pisze teksty lektora tylko z faktów.** Liczba, której nie ma w danych, dostaje ostrzeżenie.
 - **Nagrywa lektora** (Gemini TTS) i ścisza pod nim muzykę.
+- **Komponuje podkład** pasujący do tonu filmu, bez opłat i licencji. Możesz poprosić o inny albo wgrać własny plik.
 - **Renderuje** MP4 poziomy albo pionowy, a także krótki film cięty w rytm muzyki. Po poprawce liczy tylko zmienione sceny.
 - **Udostępnia** film linkiem, który wygasa i który można wyłączyć.
 

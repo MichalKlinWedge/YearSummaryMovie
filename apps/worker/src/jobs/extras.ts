@@ -1,24 +1,58 @@
-import { dateRange, DEFAULT_BPM, estimateBeat, formatNumber } from '@film/core';
+import { dateRange, DEFAULT_BPM, estimateBeat, formatNumber, type Tone } from '@film/core';
 import { addMedia, cityNear, dataFile, type Db, facts, FatalError, films, legs, loadYear, newId, notes, people, projects, rebuildLegs, refreshFacts, saveTemp, scenes, stops, tripPeople, trips, YearFile } from '@film/db';
 import { and, eq } from 'drizzle-orm';
-import { readFile, rm } from 'node:fs/promises';
+import { randomInt } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 
 import type { Context } from '../context.ts';
 import { run } from '../ffmpeg.ts';
+import { asPcm, composeMusic, type Mood, MOODS, MUSIC_RATE, STYLE } from '../music.ts';
 
-/** Tempo muzyki do cięć w shorcie. */
+const MOOD_OF: Record<Tone, Mood> = { cieply: 'spokoj', zartobliwy: 'usmiech', reporterski: 'droga' };
+
+/** Podkład od aplikacji: `first` tylko dla filmu bez muzyki, `next` zastępuje obecną, za każdym razem w kolejnym nastroju. */
+async function proposeMusic(db: Db, filmId: string, which: 'first' | 'next'): Promise<void> {
+  const read = async () => (await db.select().from(films).where(eq(films.id, filmId)))[0];
+  const film = await read();
+  if (!film || (which === 'first' && film.music)) return;
+  const now = MOODS.indexOf(film.music?.mood as Mood);
+  const mood = now >= 0 ? MOODS[(now + 1) % MOODS.length]! : film.kind === 'short' ? 'rytm' : MOOD_OF[film.tone as Tone];
+  const { left, right, bpm } = composeMusic(mood, randomInt(2 ** 32));
+  const file = `music/${filmId}/${newId()}.flac`;
+  const raw = dataFile(`${file}.pcm`);
+  await mkdir(dataFile(`music/${filmId}`), { recursive: true });
+  try {
+    await writeFile(raw, asPcm(left, right));
+    await run('ffmpeg', ['-f', 's16le', '-ar', String(MUSIC_RATE), '-ac', '2', '-i', raw, dataFile(file)]);
+  } finally {
+    await rm(raw, { force: true });
+  }
+  // W trakcie komponowania mógł dojść własny plik albo zmienić się suwak głośności.
+  const latest = await read();
+  if (!latest || latest.music?.file !== film.music?.file) return void (await rm(dataFile(file), { force: true }));
+  await db.update(films).set({ music: { file, name: `Podkład ${STYLE[mood].label}`, volume: latest.music?.volume ?? 0.5, skipS: 0, bpm, mood } }).where(eq(films.id, filmId));
+  if (film.kind === 'short') await cutTo(db, filmId, bpm);
+}
+
+/** Cięcia shorta w nowym tempie. */
+async function cutTo(db: Db, filmId: string, bpm: number): Promise<void> {
+  for (const scene of await db.select().from(scenes).where(and(eq(scenes.filmId, filmId), eq(scenes.type, 'beat')))) await db.update(scenes).set({ params: { ...scene.params, bpm } }).where(eq(scenes.id, scene.id));
+}
+
+/** Tempo muzyki do cięć w shorcie, a z `propose` najpierw sama muzyka. */
 export async function beatJob({ db, job }: Context): Promise<void> {
-  const { filmId } = job.data as { filmId: string };
+  const { filmId, propose } = job.data as { filmId: string; propose?: 'first' | 'next' };
+  if (propose) return proposeMusic(db, filmId, propose);
   const [film] = await db.select().from(films).where(eq(films.id, filmId));
-  if (!film?.music) return;
+  // Tempo własnego podkładu jest znane; zgadywanie mogłoby je tylko zepsuć.
+  if (!film?.music || film.music.mood) return;
   const pcm = await run('ffmpeg', ['-ss', String(film.music.skipS), '-t', '60', '-i', dataFile(film.music.file), '-ac', '1', '-ar', '11025', '-f', 'f32le', '-']).catch(() => {
     throw new FatalError('Nie udało się odczytać pliku z muzyką. Wgraj inny.');
   });
   const beat = estimateBeat(new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.length - (pcm.length % 4))), 11_025);
   await db.update(films).set({ music: { ...film.music, bpm: beat?.bpm ?? null } }).where(eq(films.id, filmId));
-  if (film.kind !== 'short') return;
-  for (const scene of await db.select().from(scenes).where(and(eq(scenes.filmId, filmId), eq(scenes.type, 'beat')))) await db.update(scenes).set({ params: { ...scene.params, bpm: beat?.bpm ?? DEFAULT_BPM } }).where(eq(scenes.id, scene.id));
+  if (film.kind === 'short') await cutTo(db, filmId, beat?.bpm ?? DEFAULT_BPM);
 }
 
 const Weather = z.object({ daily: z.object({ time: z.array(z.string()), temperature_2m_max: z.array(z.number().nullable()), temperature_2m_min: z.array(z.number().nullable()), precipitation_sum: z.array(z.number().nullable()) }) });

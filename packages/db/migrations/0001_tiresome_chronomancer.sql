@@ -1,0 +1,1 @@
+ALTER TABLE `films` ADD `trip_ids` json;

@@ -1,7 +1,7 @@
 'use server';
 
 import { DEFAULT_VOICE, VOICES } from '@film/ai';
-import { CONCEPTS, type ConceptId, DEFAULT_BPM, type Draft, FILM_LENGTHS, SCENE_TYPES, SceneParams, SHORT_LENGTHS, storyboard, THEMES, type Tone, TONES, TRIP_SCENES, type ViewType } from '@film/core';
+import { CONCEPTS, type ConceptId, DEFAULT_BPM, type Draft, FILM_LENGTHS, onlyTrips, SCENE_TYPES, SceneParams, SHORT_LENGTHS, storyboard, THEMES, type Tone, TONES, TRIP_SCENES, type ViewType } from '@film/core';
 import { type Db, dataFile, enqueue, films, type FilmSnapshot, filmVersions, loadStory, loadYear, newId, renders, scenes, shareLinks, trips } from '@film/db';
 import { and, eq, inArray, max } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
@@ -22,17 +22,27 @@ const FilmForm = z.object({
 });
 const readFilm = (form: FormData) => FilmForm.parse({ title: text(form, 'title'), concept: text(form, 'concept'), lengthS: text(form, 'lengthS'), format: text(form, 'format'), tone: text(form, 'tone'), voice: text(form, 'voice') || DEFAULT_VOICE, theme: text(form, 'theme'), subtitles: form.get('subtitles') === 'on' });
 
+/** Wyjazdy zaznaczone w formularzu; `null` = wszystkie, także te potwierdzone później. */
+const readTrips = async (db: Db, projectId: string, form: FormData): Promise<string[] | null> => {
+  const all = (await db.select({ id: trips.id }).from(trips).where(and(eq(trips.projectId, projectId), eq(trips.state, 'confirmed')))).map((trip) => trip.id);
+  if (all.length === 0) throw new Said('Najpierw potwierdź przynajmniej jeden wyjazd.');
+  const chosen = new Set(form.getAll('trips').map(String));
+  const ids = all.filter((id) => chosen.has(id));
+  if (ids.length === 0) throw new Said('Wybierz przynajmniej jeden wyjazd do filmu.');
+  return ids.length === all.length ? null : ids;
+};
+
 export async function createFilm(projectId: string, _: Result, form: FormData): Promise<Result> {
   return act(async () => {
     const { db, project } = await ownProject(projectId);
-    const film = readFilm(form);
-    const data = await loadYear(db, projectId, webUrls());
-    if (data.trips.length === 0) throw new Said('Najpierw potwierdź przynajmniej jeden wyjazd.');
+    const film = { ...readFilm(form), tripIds: await readTrips(db, projectId, form) };
+    const data = onlyTrips(await loadYear(db, projectId, webUrls()), film.tripIds);
     const highlights = project.concepts?.picks.find((pick) => pick.id === film.concept)?.highlights ?? [];
     const id = newId();
     await db.insert(films).values({ id, projectId, ...film });
     await insertScenes(db, id, storyboard(data, { ...film, highlights }));
     await enqueue(db, projectId, 'script', { filmId: id });
+    await enqueue(db, projectId, 'beat', { filmId: id, propose: 'first' });
     redirect(`/film/${id}`);
   });
 }
@@ -41,10 +51,12 @@ export async function createShort(projectId: string, _: Result, form: FormData):
   return act(async () => {
     const { db, project } = await ownProject(projectId);
     const lengthS = z.coerce.number().refine((value) => (SHORT_LENGTHS as readonly number[]).includes(value)).parse(text(form, 'lengthS'));
+    const tripIds = await readTrips(db, projectId, form);
     const id = newId();
-    await db.insert(films).values({ id, projectId, kind: 'short', title: `${project.title} (short)`.slice(0, 160), concept: 'atlas', lengthS, format: text(form, 'format') === '16:9' ? '16:9' : '9:16', tone: 'zartobliwy', voice: DEFAULT_VOICE, theme: z.enum(THEMES).parse(text(form, 'theme') || 'atlas'), subtitles: false });
+    await db.insert(films).values({ id, projectId, tripIds, kind: 'short', title: `${project.title} (short)`.slice(0, 160), concept: 'atlas', lengthS, format: text(form, 'format') === '16:9' ? '16:9' : '9:16', tone: 'zartobliwy', voice: DEFAULT_VOICE, theme: z.enum(THEMES).parse(text(form, 'theme') || 'atlas'), subtitles: false });
     await insertScenes(db, id, [{ type: 'beat', params: { lengthS, bpm: DEFAULT_BPM } }]);
     await enqueue(db, projectId, 'script', { filmId: id });
+    await enqueue(db, projectId, 'beat', { filmId: id, propose: 'first' });
     redirect(`/film/${id}`);
   });
 }
@@ -53,10 +65,11 @@ export async function createShort(projectId: string, _: Result, form: FormData):
 export async function saveFilm(filmId: string, _: Result, form: FormData): Promise<Result> {
   return act(async () => {
     const { db, film } = await ownFilm(filmId);
-    const change = readFilm(form);
-    if (film.kind === 'short') await db.update(films).set({ title: change.title, format: change.format, theme: change.theme }).where(eq(films.id, filmId));
+    const change = { ...readFilm(form), tripIds: await readTrips(db, film.projectId, form) };
+    if (film.kind === 'short') await db.update(films).set({ title: change.title, format: change.format, theme: change.theme, tripIds: change.tripIds }).where(eq(films.id, filmId));
     else await db.update(films).set(change).where(eq(films.id, filmId));
-    return { done: 'Zapisane.' };
+    const added = film.tripIds !== null && (change.tripIds === null || change.tripIds.some((id) => !film.tripIds!.includes(id)));
+    return { done: film.kind === 'film' && added ? 'Zapisane. Sceny dodanych wyjazdów pojawią się po „Ułóż sceny od nowa”.' : 'Zapisane.' };
   });
 }
 export async function removeFilm(filmId: string): Promise<Result> {
@@ -72,7 +85,7 @@ export async function removeFilm(filmId: string): Promise<Result> {
 export async function relayFilm(filmId: string): Promise<Result> {
   return act(async () => {
     const { db, film, project } = await ownFilm(filmId);
-    const data = await loadYear(db, project.id, webUrls());
+    const data = onlyTrips(await loadYear(db, project.id, webUrls()), film.tripIds);
     const old = (await loadStory(db, filmId)).filter((scene) => scene.locked);
     const highlights = project.concepts?.picks.find((pick) => pick.id === film.concept)?.highlights ?? [];
     await db.transaction(async (tx) => {
@@ -150,6 +163,13 @@ export async function makeVoice(filmId: string): Promise<Result> {
     await enqueue(db, project.id, 'voice', { filmId }, { once: true });
   });
 }
+/** Podkład skomponowany przez aplikację zamiast obecnej muzyki. */
+export async function proposeMusic(filmId: string): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownFilm(filmId);
+    await enqueue(db, project.id, 'beat', { filmId, propose: 'next' }, { once: true });
+  });
+}
 export async function setMusic(filmId: string, change: { volume?: number; skipS?: number; remove?: true }): Promise<Result> {
   return act(async () => {
     const { db, film, project } = await ownFilm(filmId);
@@ -167,10 +187,10 @@ export async function startRender(filmId: string, quality: 'draft' | 'full'): Pr
     if (live.length > 0) throw new Said('Ten film już się renderuje.');
     const story = await loadStory(db, filmId);
     if (story.length === 0) throw new Said('Film nie ma scen.');
-    const { title, concept, lengthS, format, tone, voice, theme, subtitles, music, kind } = film;
+    const { title, concept, lengthS, format, tone, voice, theme, subtitles, music, kind, tripIds } = film;
     const [last] = await db.select({ n: max(filmVersions.number) }).from(filmVersions).where(eq(filmVersions.filmId, filmId));
     const [versionId, renderId] = [newId(), newId()];
-    await db.insert(filmVersions).values({ id: versionId, filmId, number: (last?.n ?? 0) + 1, script: { film: { title, concept, lengthS, format, tone, voice, theme, subtitles, music, kind }, story } satisfies FilmSnapshot });
+    await db.insert(filmVersions).values({ id: versionId, filmId, number: (last?.n ?? 0) + 1, script: { film: { title, concept, lengthS, format, tone, voice, theme, subtitles, music, kind, tripIds }, story } satisfies FilmSnapshot });
     await db.insert(renders).values({ id: renderId, filmId, versionId, quality: z.enum(['draft', 'full']).parse(quality) });
     await enqueue(db, project.id, 'render', { renderId });
   });
@@ -184,7 +204,7 @@ export async function restoreVersion(renderId: string): Promise<Result> {
     const alive = new Set((await db.select({ id: trips.id }).from(trips)).map((trip) => trip.id));
     const usable = story.filter((scene) => !scene.tripId || alive.has(scene.tripId));
     await db.transaction(async (tx) => {
-      await tx.update(films).set(film).where(eq(films.id, render.filmId));
+      await tx.update(films).set({ tripIds: null, ...film }).where(eq(films.id, render.filmId));
       await tx.delete(scenes).where(eq(scenes.filmId, render.filmId));
       if (usable.length > 0) await tx.insert(scenes).values(usable.map((scene, i) => ({ id: scene.key, filmId: render.filmId, position: i + 1, type: scene.type, tripId: scene.tripId ?? null, params: scene.params, text: scene.text, locked: scene.locked, factIds: scene.factIds })));
     });

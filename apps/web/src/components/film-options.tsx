@@ -1,15 +1,17 @@
 import { CONCEPT_LABEL, CONCEPTS, FILM_LENGTHS, THEME_LABEL, THEMES, TONE_LABEL, TONES } from '@film/core';
 
+import { type TripChoice, TripPicker } from './trip-picker';
 import { Field } from './ui';
 
-export type Options = { title: string; concept: string; lengthS: number; format: string; tone: string; voice: string; theme: string; subtitles: boolean };
+export type Options = { title: string; concept: string; lengthS: number; format: string; tone: string; voice: string; theme: string; subtitles: boolean; tripIds: string[] | null };
 const LENGTH: Record<number, string> = { 60: '1 minuta', 180: '3 minuty', 300: '5 minut', 600: '10 minut' };
 
 /** Pola filmu, wspólne dla nowego i zmiany istniejącego. */
-export function FilmOptions({ value, voices, short = false }: { value: Options; voices: readonly { name: string; label: string }[]; short?: boolean }) {
+export function FilmOptions({ value, voices, trips, short = false }: { value: Options; trips: readonly TripChoice[]; voices: readonly { name: string; label: string }[]; short?: boolean }) {
   return (
     <>
       <Field label="Tytuł"><input className="field" name="title" defaultValue={value.title} required maxLength={160} /></Field>
+      <TripPicker trips={trips} value={value.tripIds} open />
       <div className={short ? 'hidden' : 'grid gap-3 sm:grid-cols-2'}>
         <Field label="Sposób opowieści"><select className="field" name="concept" defaultValue={value.concept}>{CONCEPTS.map((id) => <option key={id} value={id}>{CONCEPT_LABEL[id].name}</option>)}</select></Field>
         <Field label="Długość"><select className="field" name="lengthS" defaultValue={short ? 60 : value.lengthS}>{FILM_LENGTHS.map((length) => <option key={length} value={length}>{LENGTH[length]}</option>)}</select></Field>

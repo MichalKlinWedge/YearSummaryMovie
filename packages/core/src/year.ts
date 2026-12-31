@@ -128,6 +128,21 @@ export function computedFacts(data: YearData): NewFact[] {
   return facts;
 }
 
+/** Rok zawężony do wyjazdów wybranych do filmu; `null` = wszystkie. */
+export const onlyTrips = (data: YearData, ids: readonly string[] | null | undefined): YearData => (ids ? { ...data, trips: data.trips.filter((trip) => ids.includes(trip.id)) } : data);
+
+/** Fakty zgodne z wyjazdami z `data`: cudze odpadają, a liczby roku liczą się od nowa pod tymi samymi `id`. */
+export function factsOf(facts: readonly Fact[], data: YearData): Fact[] {
+  const trips = new Set(data.trips.map((trip) => trip.id));
+  const year = new Map(computedFacts(data).filter((fact) => fact.tripId === undefined).map((fact) => [fact.key, fact]));
+  return facts.flatMap((fact) => {
+    if (fact.tripId !== undefined) return trips.has(fact.tripId) ? [fact] : [];
+    if (fact.source !== 'computed') return [fact];
+    const now = year.get(fact.key);
+    return now ? [{ ...now, id: fact.id, state: fact.state }] : [];
+  });
+}
+
 export const MODE_BY: Record<TravelMode, string> = { flight: 'samolotem', car: 'samochodem', train: 'pociągiem', bus: 'autobusem', ferry: 'promem', bike: 'rowerem', walk: 'pieszo' };
 
 /** Waga wyjazdu w filmie: ręczna albo z długości, odległości, liczby zdjęć i oceny. */

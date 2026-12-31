@@ -1,11 +1,14 @@
 import 'server-only';
 
-import { type Db, films, loadYear, media, mediaFile, openDb, projects, refreshFacts, renders, sessions, trips, type Urls, users } from '@film/db';
-import { and, eq, gt } from 'drizzle-orm';
+import { dateRange } from '@film/core';
+import { type Db, films, loadYear, media, mediaFile, openDb, people, projects, refreshFacts, renders, sessions, tripPeople, trips, type Urls, users } from '@film/db';
+import { and, asc, eq, gt } from 'drizzle-orm';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import { cache } from 'react';
+
+import type { TripChoice } from '@/components/trip-picker';
 
 /** Sesja, hasła i dostęp do danych: każdy zapytany obiekt sprawdzamy z właścicielem, a cudzy to zwykłe 404. */
 
@@ -79,6 +82,15 @@ export async function ownRender(id: string) {
   const { db, user } = await requireUser();
   const [row] = isId(id) ? await db.select({ render: renders, film: films }).from(renders).innerJoin(films, eq(films.id, renders.filmId)).innerJoin(projects, eq(projects.id, films.projectId)).where(and(eq(renders.id, id), eq(projects.userId, user.id))) : [];
   return { db, user, ...(row ?? notFound()) };
+}
+
+/** Potwierdzone wyjazdy do wyboru w filmie. Widzi je tylko właściciel, więc są tu też osoby bez zgody na imię w filmie. */
+export async function tripChoices(db: Db, projectId: string): Promise<TripChoice[]> {
+  const [list, who] = await Promise.all([
+    db.select({ id: trips.id, title: trips.title, start: trips.start, end: trips.end }).from(trips).where(and(eq(trips.projectId, projectId), eq(trips.state, 'confirmed'))).orderBy(asc(trips.start)),
+    db.select({ tripId: tripPeople.tripId, name: people.name }).from(tripPeople).innerJoin(people, eq(people.id, tripPeople.personId)).innerJoin(trips, eq(trips.id, tripPeople.tripId)).where(eq(trips.projectId, projectId)).orderBy(asc(people.name)),
+  ]);
+  return list.map(({ id, title, start, end }) => ({ id, title, when: dateRange(start, end), people: who.filter((each) => each.tripId === id).map((each) => each.name) }));
 }
 
 /** Adresy plików dla przeglądarki; ścieżek na dysku nie pokazujemy. */

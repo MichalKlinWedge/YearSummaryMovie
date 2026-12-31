@@ -9,6 +9,7 @@ import { run } from '../ffmpeg.ts';
 import { BLURRY, dhash, hashDistance, open, sharpnessOf } from '../image.ts';
 import { describe as name, duplicates } from '../jobs/detect.ts';
 import { mix } from '../jobs/render.ts';
+import { composeMusic, type Mood, MOODS, MUSIC_RATE } from '../music.ts';
 
 let dir = '';
 beforeAll(async () => void (dir = await mkdtemp(path.join(tmpdir(), 'film-'))));
@@ -50,7 +51,33 @@ it('znajduje tempo muzyki', () => {
   expect(estimateBeat(new Float32Array(rate * 30), rate)).toBeNull();
 });
 
-describe('miks dźwięku', () => {
+describe('podkład od aplikacji', { timeout: 30_000 }, () => {
+  const made = new Map<string, ReturnType<typeof composeMusic>>();
+  const track = (mood: Mood, seed: number) => made.get(`${mood}${seed}`) ?? made.set(`${mood}${seed}`, composeMusic(mood, seed)).get(`${mood}${seed}`)!;
+  it.each(MOODS)('%s: ma pełne takty, równą głośność i pętlę bez trzasku', (mood) => {
+    const { left, right, bpm } = track(mood, 7);
+    expect(left.length).toBe(right.length);
+    expect(((left.length / MUSIC_RATE) * bpm) / 240).toBeCloseTo(48, 3);
+    const level = Math.sqrt(left.reduce((sum, value) => sum + value * value, 0) / left.length);
+    expect(level).toBeGreaterThan(0.1);
+    expect(level).toBeLessThan(0.2);
+    expect(left.length / MUSIC_RATE).toBeGreaterThan(90);
+    expect(Math.abs(left[0]! - left.at(-1)!)).toBeLessThan(0.05);
+  });
+  it.each([1, 2, 3, 7])('w tanecznym rytm słychać od pierwszej sekundy (ziarno %i)', (seed) => {
+    const { left, bpm } = track('rytm', seed);
+    const beat = estimateBeat(Float32Array.from({ length: 40 * 11_025 }, (_, i) => left[4 * i]!), 11_025)!;
+    expect(Math.abs(beat.bpm - bpm)).toBeLessThan(0.3);
+    expect(beat.offsetS).toBeLessThan(0.05);
+  });
+  it('to samo ziarno daje ten sam utwór, inne inny', () => {
+    const [a, b, c] = [track('rytm', 1), composeMusic('rytm', 1), track('rytm', 2)].map(({ left }) => Buffer.from(left.buffer));
+    expect(a!.equals(b!)).toBe(true);
+    expect(a!.equals(c!)).toBe(false);
+  });
+});
+
+describe('miks dźwięku', { timeout: 30_000 }, () => {
   const scene = (key: string, audio: boolean): FilmProps['scenes'][number] => ({ key, ms: 5000, text: '', view: { type: 'chapter', heading: key }, ...(audio ? { audio: { url: 'glos.wav', ms: 3000 } } : {}) });
   const props = (audio: boolean, music: boolean): FilmProps => ({ scenes: [scene('a', false), scene('b', audio), scene('c', false)], theme: 'atlas', format: '16:9', subtitles: true, mapBase: MAP_BASE, ...(music ? { music: { url: 'muzyka.wav', volume: 0.4, skipS: 1 } } : {}) });
   /** Głośność pasma (dB) w przedziale czasu. */

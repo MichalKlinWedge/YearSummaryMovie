@@ -1,4 +1,4 @@
-import { computedFacts, type Fact, type FilmMusic, type FilmProps, type FilmScene, homeOn, type LngLat, MAP_BASE, type Place, sceneMs, sceneView, beatView, type StoryScene, type ViewType, type YearData, type YearTrip } from '@film/core';
+import { computedFacts, type Fact, type FilmMusic, type FilmProps, type FilmScene, homeOn, type LngLat, MAP_BASE, onlyTrips, type Place, sceneMs, sceneView, beatView, type StoryScene, type ViewType, type YearData, type YearTrip } from '@film/core';
 import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 
@@ -88,7 +88,7 @@ export const narrationHash = (text: string, voice: string) => createHash('sha1')
 export type FilmRow = typeof films.$inferSelect;
 export type LoadedFilm = { film: FilmRow; story: StoryScene[]; props: FilmProps; missingVoice: string[]; dropped: string[] };
 /** Migawka filmu w `film_versions.script`. */
-export type FilmSnapshot = { film: Pick<FilmRow, 'title' | 'concept' | 'lengthS' | 'format' | 'tone' | 'voice' | 'theme' | 'subtitles' | 'music' | 'kind'>; story: StoryScene[] };
+export type FilmSnapshot = { film: Pick<FilmRow, 'title' | 'concept' | 'lengthS' | 'format' | 'tone' | 'voice' | 'theme' | 'subtitles' | 'music' | 'kind'> & { /** Brak w migawkach sprzed wyboru wyjazdów. */ tripIds?: string[] | null }; story: StoryScene[] };
 
 export async function loadStory(db: Db, filmId: string): Promise<StoryScene[]> {
   const rows = await db.select().from(scenes).where(eq(scenes.filmId, filmId)).orderBy(asc(scenes.position));
@@ -99,12 +99,13 @@ export async function loadStory(db: Db, filmId: string): Promise<StoryScene[]> {
 export async function loadFilm(db: Db, filmId: string, urls: Urls, options: { data?: YearData; mapBase?: string; snapshot?: FilmSnapshot } = {}): Promise<LoadedFilm> {
   const [row] = await db.select().from(films).where(eq(films.id, filmId));
   if (!row) throw new NotFound();
-  const film = options.snapshot ? { ...row, ...options.snapshot.film } : row;
-  const [story, recorded, year] = await Promise.all([
+  const film = options.snapshot ? { ...row, tripIds: null, ...options.snapshot.film } : row;
+  const [story, recorded, all] = await Promise.all([
     options.snapshot?.story ?? loadStory(db, filmId),
     db.select().from(narrations).where(eq(narrations.filmId, filmId)),
     options.data ?? loadYear(db, film.projectId, urls),
   ]);
+  const year = onlyTrips(all, film.tripIds);
   const voices = new Map(recorded.map((each) => [each.hash, each]));
   const out: FilmScene[] = [];
   const [missingVoice, dropped]: [string[], string[]] = [[], []];

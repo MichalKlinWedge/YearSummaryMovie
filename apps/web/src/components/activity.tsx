@@ -6,14 +6,21 @@ import { useEffect, useRef, useState } from 'react';
 
 import { hideFailed } from '@/actions/year';
 
-const LABEL: Record<Item['type'], string> = { media: 'Opracowanie plików', detect: 'Szukanie wyjazdów', photos_ai: 'AI ogląda zdjęcia', concepts: 'Dobieranie koncepcji', script: 'Pisanie tekstów', voice: 'Nagrywanie lektora', render: 'Renderowanie filmu', import_ep: 'Import roku', weather: 'Pobieranie pogody', beat: 'Szukanie rytmu muzyki' };
+const LABEL: Record<Item['type'], string> = { media: 'Opracowanie plików', detect: 'Szukanie wyjazdów', photos_ai: 'AI ogląda zdjęcia', concepts: 'Dobieranie koncepcji', script: 'Pisanie tekstów', voice: 'Nagrywanie lektora', render: 'Renderowanie filmu', import_ep: 'Import roku', weather: 'Pobieranie pogody', beat: 'Przygotowanie muzyki' };
+
+const stateOf = (items: Item[]) => JSON.stringify(items.map((item) => [item.type, item.count, item.state]));
 
 /** Pasek pracy w tle. Gdy któreś zadanie się kończy, ekran sam się odświeża. */
 export function Activity({ projectId, first }: { projectId: string; first: Item[] }) {
   const router = useRouter();
   const [items, setItems] = useState(first);
   const [closed, setClosed] = useState<string[]>([]);
-  const before = useRef(JSON.stringify(first.map((item) => [item.type, item.count, item.state])));
+  const before = useRef('');
+  // Zadanie krótsze niż przerwa między pytaniami widać tylko w danych z odświeżonej strony.
+  useEffect(() => {
+    before.current = stateOf(first);
+    setItems(first);
+  }, [first]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     let gone = false;
@@ -22,7 +29,7 @@ export function Activity({ projectId, first }: { projectId: string; first: Item[
         const next = await fetch(`/api/rok/${projectId}/stan`).then((response) => (response.ok ? (response.json() as Promise<Item[]>) : null)).catch(() => null);
         if (gone) return;
         if (next) {
-          const now = JSON.stringify(next.map((item) => [item.type, item.count, item.state]));
+          const now = stateOf(next);
           setItems(next);
           if (now !== before.current) router.refresh();
           before.current = now;

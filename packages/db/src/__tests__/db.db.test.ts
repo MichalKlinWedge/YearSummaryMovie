@@ -51,6 +51,16 @@ describe('dane roku', () => {
     expect(film.missingVoice).toHaveLength(1);
     expect(film.dropped).toHaveLength(1);
     expect(film.props.scenes[1]!.view).toMatchObject({ from: { code: 'WRO' }, to: { code: 'RAK' }, pass: true });
+
+    // Film z wybranych wyjazdów: sceny innych wypadają, a migawka sprzed wyboru pokazuje wszystkie.
+    const other = newId();
+    await db.insert(trips).values({ id: other, projectId, title: 'Praga', start: '2026-06-04', end: '2026-06-06', state: 'confirmed', source: 'user' });
+    const sub = async (options = {}) => (await loadFilm(db, filmId, urls, options)).props.scenes.map((scene) => ('sub' in scene.view ? scene.view.sub : scene.view.type));
+    expect((await sub())[0]).toMatch(/^2 wyjazdy/);
+    await db.update(films).set({ tripIds: [other] }).where(eq(films.id, filmId));
+    expect(await sub()).toEqual(['1 wyjazd · 3 dni poza domem']);
+    const { tripIds: _, ...old } = film.film;
+    expect(await sub({ snapshot: { film: old, story: film.story } })).toHaveLength(2);
   });
 });
 

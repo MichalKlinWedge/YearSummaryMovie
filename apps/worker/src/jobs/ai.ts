@@ -1,5 +1,5 @@
 import { describePhotos, PHOTO_BATCH, proposeConcepts, speak, writeCaptions, writeScript } from '@film/ai';
-import { conceptPicks, plainNarration, sceneMs, sceneView, type Tone } from '@film/core';
+import { conceptPicks, factsOf, onlyTrips, plainNarration, sceneMs, sceneView, type Tone } from '@film/core';
 import { dataFile, FatalError, films, loadFacts, loadStory, loadYear, media, mediaAnalysis, narrationHash, narrations, projects, scenes } from '@film/db';
 import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -48,7 +48,8 @@ export async function scriptJob(context: Context): Promise<void> {
   const { filmId, keys } = job.data as { filmId: string; keys?: string[] };
   const [film] = await db.select().from(films).where(eq(films.id, filmId));
   if (!film) return;
-  const [data, facts, story] = [await loadYear(db, film.projectId, urls), await loadFacts(db, film.projectId), await loadStory(db, filmId)];
+  const data = onlyTrips(await loadYear(db, film.projectId, urls), film.tripIds);
+  const [facts, story] = [factsOf(await loadFacts(db, film.projectId), data), await loadStory(db, filmId)];
   const ai = context.ai('scenariusz');
   await progress(0.2, ai ? 'AI pisze teksty' : 'Teksty z faktów');
 

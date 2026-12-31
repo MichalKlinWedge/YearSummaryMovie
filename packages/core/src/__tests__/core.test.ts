@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { alongArc, arcLine, beatView, checkNarration, computedFacts, CONCEPTS, conceptPicks, dateRange, detectTrips, distanceKm, FILM_LENGTHS, nearestAirport, numbersIn, pickPhotos, plainNarration, plural, readGpx, readPoint, sceneFacts, sceneMs, sceneView, type Shot, sliceLine, storyboard, subtitleLines, yearAwards, yearStats } from '../index.ts';
+import { alongArc, arcLine, beatView, checkNarration, computedFacts, CONCEPTS, conceptPicks, dateRange, detectTrips, distanceKm, factsOf, FILM_LENGTHS, nearestAirport, numbersIn, onlyTrips, pickPhotos, plainNarration, plural, readGpx, readPoint, sceneFacts, sceneMs, sceneView, type Shot, sliceLine, storyboard, subtitleLines, yearAwards, yearStats } from '../index.ts';
 import { sample } from './fixture.ts';
 
 const home = { name: 'Wrocław', lat: 51.11, lng: 17.03 };
@@ -53,6 +53,27 @@ describe('wykrywanie wyjazdów', () => {
   it('dzieli po długiej przerwie bez zdjęć', () => {
     const split = detectTrips([shot('a', '2026-07-01T10:00:00', 54, 18), shot('b', '2026-07-02T10:00:00', 54, 18), shot('c', '2026-08-01T10:00:00', 54, 18), shot('d', '2026-08-02T10:00:00', 54, 18)], [home]);
     expect(split).toHaveLength(2);
+  });
+});
+
+describe('wybrane wyjazdy', () => {
+  const facts = computedFacts(sample).map((fact, i) => ({ ...fact, id: `f${i}`, state: 'confirmed' as const }));
+  it('bez wyboru zostaje cały rok', () => {
+    expect(onlyTrips(sample, null)).toBe(sample);
+    expect(factsOf(facts, sample)).toEqual(facts);
+  });
+  it('liczby roku i fakty obejmują tylko wybrane', () => {
+    const data = onlyTrips(sample, ['praga', 'tatry']);
+    const own = { id: 'moj', key: 'wlasny:1', text: 'Kupiliśmy namiot.', source: 'user' as const, state: 'confirmed' as const };
+    const rejected = facts.map((fact) => (fact.key === 'rok:km' ? { ...fact, state: 'rejected' as const } : fact));
+    const left = factsOf([...rejected, own], data);
+    expect(new Set(left.flatMap((fact) => fact.tripId ?? []))).toEqual(new Set(['praga', 'tatry']));
+    const trips = left.find((fact) => fact.key === 'rok:wyjazdy')!;
+    expect(trips).toMatchObject({ value: 2, id: facts.find((fact) => fact.key === 'rok:wyjazdy')!.id });
+    expect(left.some((fact) => fact.key === 'rok:loty')).toBe(false);
+    expect(left.find((fact) => fact.key === 'rok:km')!.state).toBe('rejected');
+    expect(left).toContainEqual(own);
+    for (const concept of CONCEPTS) expect(storyboard(data, { concept, lengthS: 180, format: '16:9', theme: 'atlas', tone: 'cieply', highlights: ['maroko'] }).every((scene) => !scene.tripId || ['praga', 'tatry'].includes(scene.tripId)), concept).toBe(true);
   });
 });
 

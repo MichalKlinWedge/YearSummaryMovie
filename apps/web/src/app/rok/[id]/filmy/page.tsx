@@ -7,13 +7,14 @@ import Link from 'next/link';
 import { createFilm, createShort } from '@/actions/film';
 import { runJob } from '@/actions/year';
 import { FilmOptions } from '@/components/film-options';
+import { TripPicker } from '@/components/trip-picker';
 import { Act, ActionForm, Field } from '@/components/ui';
-import { ownProject, webUrls } from '@/lib/server';
+import { ownProject, tripChoices, webUrls } from '@/lib/server';
 
 export default async function Films({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pomysl?: string }> }) {
   const { db, project } = await ownProject((await params).id);
   const { pomysl } = await searchParams;
-  const [data, list] = await Promise.all([loadYear(db, project.id, webUrls()), db.select().from(films).where(eq(films.projectId, project.id)).orderBy(desc(films.updatedAt))]);
+  const [data, list, choices] = await Promise.all([loadYear(db, project.id, webUrls()), db.select().from(films).where(eq(films.projectId, project.id)).orderBy(desc(films.updatedAt)), tripChoices(db, project.id)]);
   const ready = list.length > 0 ? await db.select({ filmId: renders.filmId, state: renders.state }).from(renders).where(inArray(renders.filmId, list.map((film) => film.id))) : [];
   const names = new Map(data.trips.map((trip) => [trip.id, trip.title]));
   const picks = data.trips.length === 0 ? [] : (project.concepts?.picks ?? conceptPicks(data));
@@ -26,7 +27,7 @@ export default async function Films({ params, searchParams }: { params: Promise<
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {list.map((film) => {
               const mine = ready.filter((each) => each.filmId === film.id);
-              return <li key={film.id}><Link href={`/film/${film.id}`} className="card block p-4 hover:border-soft"><span className="font-display text-lg font-semibold">{film.title}</span><span className="hint mt-1 block">{film.kind === 'short' ? `Short, ${film.lengthS} s` : `${CONCEPT_LABEL[film.concept as ConceptId]?.name ?? film.concept}, ${film.lengthS / 60} min`}, {film.format}</span><span className="mt-2 block text-sm">{mine.some((each) => each.state === 'done') ? `${counted(mine.filter((each) => each.state === 'done').length, 'gotowy plik', 'gotowe pliki', 'gotowych plików')}` : mine.some((each) => ['queued', 'running'].includes(each.state)) ? 'Renderuje się' : 'Szkic'}</span></Link></li>;
+              return <li key={film.id}><Link href={`/film/${film.id}`} className="card block p-4 hover:border-soft"><span className="font-display text-lg font-semibold">{film.title}</span><span className="hint mt-1 block">{film.kind === 'short' ? `Short, ${film.lengthS} s` : `${CONCEPT_LABEL[film.concept as ConceptId]?.name ?? film.concept}, ${film.lengthS / 60} min`}, {film.format}{film.tripIds ? `, ${choices.filter((trip) => film.tripIds!.includes(trip.id)).length} z ${counted(choices.length, 'wyjazdu', 'wyjazdów', 'wyjazdów')}` : ''}</span><span className="mt-2 block text-sm">{mine.some((each) => each.state === 'done') ? `${counted(mine.filter((each) => each.state === 'done').length, 'gotowy plik', 'gotowe pliki', 'gotowych plików')}` : mine.some((each) => ['queued', 'running'].includes(each.state)) ? 'Renderuje się' : 'Szkic'}</span></Link></li>;
             })}
           </ul>
         </section>
@@ -47,13 +48,14 @@ export default async function Films({ params, searchParams }: { params: Promise<
               ))}
             </ul>
             <div className="card p-5">
-              <ActionForm key={chosen.id} action={createFilm.bind(null, project.id)} submit="Ułóż film"><FilmOptions voices={VOICES} value={{ title: chosen.title, concept: chosen.id, lengthS: 180, format: '16:9', tone: 'cieply', voice: DEFAULT_VOICE, theme: 'atlas', subtitles: true }} /></ActionForm>
+              <ActionForm key={chosen.id} action={createFilm.bind(null, project.id)} submit="Ułóż film"><FilmOptions voices={VOICES} trips={choices} value={{ tripIds: null, title: chosen.title, concept: chosen.id, lengthS: 180, format: '16:9', tone: 'cieply', voice: DEFAULT_VOICE, theme: 'atlas', subtitles: true }} /></ActionForm>
             </div>
           </section>
           <section className="card p-5">
             <h2>Short w rytm muzyki</h2>
-            <p className="hint mt-1 mb-4">Szybkie cięcia, bez lektora. Po dodaniu muzyki trafiają w jej takt.</p>
+            <p className="hint mt-1 mb-4">Szybkie cięcia w takt muzyki, bez lektora. Podkład dobierze się sam, a potem możesz dodać własny.</p>
             <ActionForm action={createShort.bind(null, project.id)} submit="Zrób short">
+              <TripPicker trips={choices} value={null} />
               <Field label="Długość"><select className="field" name="lengthS" defaultValue={30}>{SHORT_LENGTHS.map((length) => <option key={length} value={length}>{length} sekund</option>)}</select></Field>
               <Field label="Kształt"><select className="field" name="format"><option value="9:16">Pionowy 9:16</option><option value="16:9">Poziomy 16:9</option></select></Field>
               <Field label="Kolory i mapa"><select className="field" name="theme" defaultValue="atlas">{THEMES.map((theme) => <option key={theme} value={theme}>{THEME_LABEL[theme]}</option>)}</select></Field>

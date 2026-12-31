@@ -170,7 +170,7 @@ data/             zdjęcia, nagrania, rendery (poza gitem)
 | `media_analysis` | media_id, opis, ostrość, podobieństwo, model |
 | `notes` | trip_id, data, treść |
 | `facts` | project_id, trip_id, rodzaj, treść, wartość, jednostka, źródło, source_ref, stan |
-| `films` | project_id, koncepcja, długość, format, ton, głos, motyw, muzyka |
+| `films` | project_id, wybrane wyjazdy (JSON, puste = wszystkie), koncepcja, długość, format, ton, głos, motyw, muzyka |
 | `film_versions` | film_id, numer, scenariusz (JSON), utworzono |
 | `scenes` | film_id, kolejność, typ, trip_id, parametry (JSON), tekst, zatwierdzone, fact_ids (JSON) |
 | `narrations` | scene_id, odcisk, głos, model, ścieżka, czas trwania |
@@ -206,7 +206,7 @@ Migracje powstają jako pliki SQL, a nakłada je aplikacja przy starcie. Klient 
 - Gemini na płatnym poziomie, bo na darmowym Google może używać danych.
 - Dokładny adres domu nie trafia do filmu ani do AI: na mapie jest punkt przesunięty do centrum miejscowości.
 - Link do filmu z losowym tokenem i datą wygaśnięcia, domyślnie wyłączony.
-- Muzyka z pliku użytkownika; prawa do niej są po jego stronie.
+- Domyślny podkład komponuje kod (`apps/worker/src/music.ts`), więc nie ma cudzych praw. Do muzyki z pliku użytkownika prawa są po jego stronie.
 
 ## 10. Etapy
 

@@ -6,21 +6,22 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { addScene, makeVoice, moveScene, relayFilm, removeFilm, removeScene, saveFilm, saveScene, setMusic, writeTexts } from '@/actions/film';
+import { addScene, makeVoice, moveScene, proposeMusic, relayFilm, removeFilm, removeScene, saveFilm, saveScene, setMusic, writeTexts } from '@/actions/film';
 
 import { FilmOptions, type Options } from './film-options';
+import type { TripChoice } from './trip-picker';
 import { Act, ActionForm, Field, say, useAct } from './ui';
 
 const Preview = dynamic(() => import('./preview'), { ssr: false, loading: () => <div className="aspect-video animate-pulse rounded-lg bg-sand" /> });
 
 type EditorScene = StoryScene & { ms: number; dropped: boolean; unvoiced: boolean; issues: TextIssue[]; facts: { id: string; text: string; used: boolean }[] };
 type EditorTrip = { id: string; title: string; photos: { id: string; thumb: string }[]; clips: { id: string; seconds: number }[]; legs: { id: string; track: boolean; label: string; first: boolean }[] };
-type EditorFilm = Options & { id: string; kind: 'film' | 'short'; music: { name: string; volume: number; skipS: number; bpm: number | null } | null };
+type EditorFilm = Options & { id: string; kind: 'film' | 'short'; music: { name: string; volume: number; skipS: number; bpm: number | null; own: boolean } | null };
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
 const HEADED: ReadonlySet<ViewType> = new Set(['title', 'chapter', 'card', 'photos', 'track', 'clip', 'stats', 'star', 'countries', 'awards', 'about', 'next', 'outro', 'mosaic']);
 
-export function Editor({ film, props, seconds, scenes, trips, voices, ai }: { film: EditorFilm; props: FilmProps; seconds: number; scenes: EditorScene[]; trips: EditorTrip[]; voices: readonly { name: string; label: string }[]; ai: boolean }) {
+export function Editor({ film, props, seconds, scenes, trips, choices, voices, ai }: { film: EditorFilm; props: FilmProps; seconds: number; scenes: EditorScene[]; trips: EditorTrip[]; /** Wszystkie wyjazdy roku, także spoza filmu. */ choices: TripChoice[]; voices: readonly { name: string; label: string }[]; ai: boolean }) {
   const player = useRef<PlayerRef>(null);
   const [selected, setSelected] = useState(scenes[0]?.key ?? null);
   const [dragged, setDragged] = useState<string | null>(null);
@@ -35,7 +36,7 @@ export function Editor({ film, props, seconds, scenes, trips, voices, ai }: { fi
     starts.set(each.key, frame);
     frame += framesOf(each.ms);
   }
-  const names = new Map(trips.map((trip) => [trip.id, trip.title]));
+  const names = new Map(choices.map((trip) => [trip.id, trip.title]));
   const unvoiced = scenes.filter((each) => each.unvoiced && !each.dropped).length;
   const short = film.kind === 'short';
   const pick = (key: string) => {
@@ -66,7 +67,7 @@ export function Editor({ film, props, seconds, scenes, trips, voices, ai }: { fi
                     <button type="button" aria-current={each.key === scene?.key ? 'true' : undefined} onClick={() => pick(each.key)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm ${each.key === scene?.key ? 'bg-sand' : 'hover:bg-paper'} ${each.dropped ? 'text-soft' : ''}`}>
                       <span className="w-6 text-right text-xs text-soft tabular-nums">{i + 1}</span>
                       <span className="min-w-0 flex-1"><span className="block truncate font-medium">{SCENE_LABEL[each.type]}{each.tripId ? `: ${names.get(each.tripId) ?? 'usunięty wyjazd'}` : each.params.heading ? `: ${each.params.heading}` : ''}</span>{each.text ? <span className="block truncate text-soft">{each.text}</span> : null}</span>
-                      {each.dropped ? <span className="pill">brak danych</span> : each.issues.some((issue) => issue.level === 'error') ? <span className="pill bg-clay text-white">sprawdź</span> : each.locked ? <span className="pill">zatwierdzone</span> : null}
+                      {each.dropped ? <span className="pill">{each.tripId && !trips.some((trip) => trip.id === each.tripId) ? 'poza filmem' : 'brak danych'}</span> : each.issues.some((issue) => issue.level === 'error') ? <span className="pill bg-clay text-white">sprawdź</span> : each.locked ? <span className="pill">zatwierdzone</span> : null}
                       <span className="text-xs text-soft tabular-nums">{clock(each.ms / 1000)}</span>
                     </button>
                   </li>
@@ -77,7 +78,7 @@ export function Editor({ film, props, seconds, scenes, trips, voices, ai }: { fi
           <Music film={film} />
           <details className="card p-5" open={short}>
             <summary className="font-display text-xl font-semibold">Ustawienia filmu</summary>
-            <ActionForm action={saveFilm.bind(null, film.id)} submit="Zapisz" className="mt-4 space-y-4"><FilmOptions value={film} voices={voices} short={short} /></ActionForm>
+            <ActionForm action={saveFilm.bind(null, film.id)} submit="Zapisz" className="mt-4 space-y-4"><FilmOptions key={JSON.stringify(film.tripIds)} value={film} trips={choices} voices={voices} short={short} /></ActionForm>
             <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-4">
               {short ? <Act run={writeTexts.bind(null, film.id, undefined)} disabled={!ai}>Napisy od AI</Act> : <Act run={relayFilm.bind(null, film.id)} ask="Ułożyć sceny od nowa według sposobu opowieści i długości? Zatwierdzone teksty zostaną tam, gdzie scena się powtórzy.">Ułóż sceny od nowa</Act>}
               <Act className="btn btn-quiet" run={removeFilm.bind(null, film.id)} ask="Usunąć ten film razem z nagraniami i gotowymi plikami?">Usuń film</Act>
@@ -93,7 +94,7 @@ function ScenePanel({ film, scene, trip, trips, ai, onSelect }: { film: EditorFi
   const [text, setText] = useState(scene.text);
   const [params, setParams] = useState<SceneParams>(scene.params);
   const [adding, setAdding] = useState<ViewType>('photos');
-  const [target, setTarget] = useState(scene.tripId ?? trips[0]?.id ?? '');
+  const [target, setTarget] = useState((trip ?? trips[0])?.id ?? '');
   const [pending, act] = useAct();
   const put = (change: { [K in keyof SceneParams]?: SceneParams[K] | undefined }) => setParams((old) => Object.fromEntries(Object.entries({ ...old, ...change }).filter(([, value]) => value !== undefined && value !== '')) as SceneParams);
   const changed = text !== scene.text || JSON.stringify(params) !== JSON.stringify(scene.params);
@@ -113,7 +114,7 @@ function ScenePanel({ film, scene, trip, trips, ai, onSelect }: { film: EditorFi
         <h2 className="mr-auto">{SCENE_LABEL[scene.type]}{trip ? `: ${trip.title}` : ''}</h2>
         <Act className="btn btn-quiet" run={removeScene.bind(null, film.id, scene.key)} ask="Usunąć tę scenę?">Usuń scenę</Act>
       </div>
-      {scene.dropped ? <p className="text-sm text-clay-deep">Ta scena nie pokaże się w filmie, bo brakuje do niej danych.</p> : null}
+      {scene.dropped ? <p className="text-sm text-clay-deep">Ta scena nie pokaże się w filmie, {scene.tripId && !trip ? 'bo jej wyjazdu nie ma w tym filmie' : 'bo brakuje do niej danych'}.</p> : null}
       <div>
         <Field label="Tekst lektora"><textarea className="field" rows={4} maxLength={3000} value={text} onChange={(event) => setText(event.target.value)} placeholder="Bez tekstu scena idzie z samą muzyką." /></Field>
         <ul className="mt-2 space-y-1 text-sm">{text === scene.text ? scene.issues.map((issue) => <li key={issue.text} className={issue.level === 'error' ? 'font-medium text-clay-deep' : 'text-soft'}>{issue.text}</li>) : null}</ul>
@@ -174,16 +175,17 @@ function Music({ film }: { film: EditorFilm }) {
   }
   return (
     <section className="card space-y-4 p-5">
-      <div className="flex flex-wrap items-center gap-2"><h2 className="mr-auto">Muzyka</h2><button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Wgrywam…' : film.music ? 'Zmień plik' : 'Dodaj plik'}</button>{film.music ? <Act className="btn btn-quiet" run={setMusic.bind(null, film.id, { remove: true })}>Usuń</Act> : null}</div>
+      <div className="flex flex-wrap items-center gap-2"><h2 className="mr-auto">Muzyka</h2><Act run={proposeMusic.bind(null, film.id)} {...(film.music?.own ? { ask: 'Zastąpić Twój plik podkładem od aplikacji?' } : {})}>{film.music && !film.music.own ? 'Zaproponuj inną' : 'Zaproponuj'}</Act><button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Wgrywam…' : film.music?.own ? 'Zmień plik' : 'Dodaj plik'}</button></div>
       {film.music ? (
         <>
-          <p className="truncate text-sm">{film.music.name}{film.music.bpm ? `, ${Math.round(film.music.bpm)} uderzeń na minutę` : ''}</p>
+          <div className="flex items-center gap-2"><p className="mr-auto min-w-0 truncate text-sm">{film.music.name}{film.music.bpm ? `, ${Math.round(film.music.bpm)} uderzeń na minutę` : ''}</p><Act className="btn btn-quiet" run={setMusic.bind(null, film.id, { remove: true })}>Usuń</Act></div>
+          {film.music.own ? null : <p className="hint">Skomponowany przez aplikację, więc film możesz publikować bez licencji na muzykę. Zamiast niego możesz dodać własny plik.</p>}
           <div className="grid grid-cols-2 gap-4">
             <Field label="Głośność"><input key={film.music.volume} type="range" min={0} max={1} step={0.05} defaultValue={film.music.volume} className="w-full accent-clay" onPointerUp={(event) => { const volume = event.currentTarget.valueAsNumber; act(() => setMusic(film.id, { volume })); }} onKeyUp={(event) => { const volume = event.currentTarget.valueAsNumber; act(() => setMusic(film.id, { volume })); }} /></Field>
             <Field label="Zacznij od sekundy"><input key={film.music.skipS} type="number" min={0} className="field" defaultValue={film.music.skipS} onBlur={(event) => { const skipS = event.target.valueAsNumber; if (Number.isFinite(skipS) && skipS !== film.music?.skipS) act(() => setMusic(film.id, { skipS })); }} /></Field>
           </div>
         </>
-      ) : <p className="hint">Własny plik MP3, M4A, OGG, WAV albo FLAC. Pod lektorem sama cichnie. Jeśli chcesz film opublikować, wybierz utwór z licencją.</p>}
+      ) : <p className="hint">Aplikacja może skomponować podkład albo dodaj własny plik MP3, M4A, OGG, WAV lub FLAC (do publikacji wybierz utwór z licencją). Pod lektorem muzyka sama cichnie.</p>}
       <input ref={input} type="file" accept=".mp3,.m4a,.aac,.ogg,.wav,.flac" hidden aria-label="Plik z muzyką" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = ''; }} />
     </section>
   );

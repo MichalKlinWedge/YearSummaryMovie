@@ -45,7 +45,7 @@ async function Models({ projectId, settings, quotas }: { projectId: string; sett
     );
   };
   return (
-    <ActionForm action={saveModels.bind(null, projectId)} submit="Zapisz modele" quiet>
+    <ActionForm action={saveModels.bind(null, projectId)} submit="Zapisz modele">
       {choices ? null : <p className="text-sm text-clay-deep">Google nie podał listy modeli. Odśwież stronę za chwilę.</p>}
       <Field label="Teksty, koncepcje i zdjęcia">{select('aiText', choices?.text ?? [])}</Field>
       <Field label="Lektor" hint="Dogra tylko brakujące sceny, a inny model może brzmieć trochę inaczej.">{select('aiSpeech', choices?.speech ?? [])}</Field>
@@ -93,7 +93,7 @@ export default async function YearSettings({ params }: { params: Promise<{ id: s
         <section className="card p-5">
           <h2>Usuń rok</h2>
           <p className="hint mt-1 mb-4">Znikną zdjęcia wgrane do aplikacji, wyjazdy i filmy z tego roku. Tego nie da się cofnąć.</p>
-          <ActionForm action={removeYear.bind(null, project.id)} submit="Usuń rok na stałe" quiet><Field label={`Wpisz ${project.year}`}><input className="field" name="confirm" autoComplete="off" /></Field></ActionForm>
+          <ActionForm action={removeYear.bind(null, project.id)} submit="Usuń rok na stałe"><Field label={`Wpisz ${project.year}`}><input className="field" name="confirm" autoComplete="off" /></Field></ActionForm>
         </section>
       </div>
     </div>

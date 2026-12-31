@@ -60,7 +60,7 @@ export default async function Settings() {
             <section className="card p-5">
               <h2>Konta</h2>
               <ul className="my-3 space-y-1 text-sm">{accounts.map((account) => <li key={account.id}>{account.email}{account.role === 'admin' ? ' (administrator)' : ''}</li>)}</ul>
-              <ActionForm action={addUser} submit="Dodaj konto" quiet reset>
+              <ActionForm action={addUser} submit="Dodaj konto" reset>
                 <Field label="E-mail"><input className="field" type="email" name="email" autoComplete="off" required /></Field>
                 <Field label="Hasło"><input className="field" type="password" name="password" autoComplete="new-password" minLength={10} required /></Field>
               </ActionForm>

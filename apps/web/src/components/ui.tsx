@@ -1,6 +1,6 @@
 'use client';
 
-import { type ComponentProps, type ReactNode, useActionState, useEffect, useState, useTransition } from 'react';
+import { type ComponentProps, type ReactNode, useActionState, useEffect, useRef, useState, useTransition } from 'react';
 
 type Result = { error?: string; done?: string; value?: string } | null;
 export const say = (message: string, bad = false) => window.dispatchEvent(new CustomEvent('film-komunikat', { detail: { message, bad } }));
@@ -44,24 +44,31 @@ export function Act({ run, ask, children, ...rest }: { run: () => Promise<Result
   return <button type="button" {...rest} className={rest.className ?? 'btn'} disabled={pending || rest.disabled} onClick={() => (!ask || window.confirm(ask)) && act(run)}>{children}</button>;
 }
 
-export function ActionForm({ action, submit, children, className = 'space-y-4', quiet = false, reset = false }: { action: (state: Result, form: FormData) => Promise<Result>; submit: string; children?: ReactNode; className?: string; quiet?: boolean; reset?: boolean }) {
+export function ActionForm({ action, submit, children, className = 'space-y-4', reset = false, id }: { action: (state: Result, form: FormData) => Promise<Result>; submit: string; children?: ReactNode; className?: string; reset?: boolean; /** Dla pól i przycisków spoza formularza (`form={id}`). */ id?: string }) {
   const [state, run, pending] = useActionState(action, null);
   // React czyści pola po akcji; przy błędzie wpisane dane mają zostać.
   const [round, setRound] = useState(0);
   const [, start] = useTransition();
+  // Drugie kliknięcie może przyjść, zanim `pending` dotrze do ekranu.
+  const busy = useRef(false);
+  useEffect(() => {
+    busy.current = pending;
+  }, [pending]);
   useEffect(() => {
     if (state?.done) say(state.done);
     if (reset && state && !state.error) setRound((n) => n + 1);
   }, [state, reset]);
   return (
-    <form key={round} className={className} onSubmit={(event) => {
+    <form key={round} id={id} className={className} onSubmit={(event) => {
       event.preventDefault();
-      const form = new FormData(event.currentTarget);
+      if (busy.current) return;
+      busy.current = true;
+      const form = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter);
       start(() => run(form));
     }}>
       {children}
       {state?.error ? <p role="alert" className="text-sm font-medium text-clay-deep">{state.error}</p> : null}
-      <button className={quiet ? 'btn' : 'btn btn-main'} disabled={pending}>{pending ? 'Chwila…' : submit}</button>
+      <button className="btn" disabled={pending}>{pending ? 'Chwila…' : submit}</button>
     </form>
   );
 }

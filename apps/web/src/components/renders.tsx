@@ -17,7 +17,7 @@ export function Renders({ filmId, items, missingVoice, errors }: { filmId: strin
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto">Pliki wideo</h2>
         <Act run={startRender.bind(null, filmId, 'draft')}>Szybki szkic</Act>
-        <Act className="btn btn-main" run={startRender.bind(null, filmId, 'full')}>Zrób film w pełnej jakości</Act>
+        <Act className="btn" run={startRender.bind(null, filmId, 'full')}>Zrób film w pełnej jakości</Act>
       </div>
       {errors > 0 || missingVoice > 0 ? <p className="mt-2 text-sm text-clay-deep">{[errors > 0 ? `Sceny z liczbą spoza faktów: ${errors}.` : '', missingVoice > 0 ? `Sceny bez nagrania lektora: ${missingVoice}. Zostaną same napisy.` : ''].filter(Boolean).join(' ')}</p> : null}
       <p className="hint mt-1">Sceny bez zmian nie renderują się drugi raz, więc poprawki idą szybko.</p>

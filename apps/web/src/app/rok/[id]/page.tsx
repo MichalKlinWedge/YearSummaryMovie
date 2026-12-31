@@ -55,7 +55,7 @@ export default async function Year({ params }: { params: Promise<{ id: string }>
           {waiting.length > 0 ? (
             <div className="card flex flex-wrap items-center gap-3 border-clay p-4">
               <p className="min-w-0 flex-1 text-sm">{counted(waiting.length, 'wyjazd czeka', 'wyjazdy czekają', 'wyjazdów czeka')} na sprawdzenie. Do filmu wejdą tylko potwierdzone.</p>
-              <Act className="btn btn-main" run={confirmAll.bind(null, project.id)}>Potwierdź wszystkie</Act>
+              <Act className="btn" run={confirmAll.bind(null, project.id)}>Potwierdź wszystkie</Act>
             </div>
           ) : null}
           {data.trips.length === 0 ? <p className="hint">{all!.n > 0 ? 'W zdjęciach nie ma wyjazdów poza okolice domu. Sprawdź, czy mają zapisane miejsce, albo dodaj wyjazd ręcznie.' : 'Wgraj zdjęcia, a wyjazdy znajdą się same po dacie i miejscu. Możesz też dodać je ręcznie.'}</p> : null}
@@ -84,7 +84,7 @@ export default async function Year({ params }: { params: Promise<{ id: string }>
                       {crew.length > 0 ? <ul aria-label="Uczestnicy" className="flex flex-wrap gap-1.5">{crew.map((person) => <li key={person.id} className="pill border border-line bg-sheet">{person.name}</li>)}</ul> : null}
                     </div>
                     <div className="ml-auto flex flex-wrap justify-end gap-2">
-                      {proposed ? <><Act className="btn btn-main" run={setTripState.bind(null, trip.id, 'confirmed')}>Potwierdź</Act><Act className="btn" run={setTripState.bind(null, trip.id, 'rejected')}>To nie wyjazd</Act></> : null}
+                      {proposed ? <><Act className="btn" run={setTripState.bind(null, trip.id, 'confirmed')}>Potwierdź</Act><Act className="btn" run={setTripState.bind(null, trip.id, 'rejected')}>To nie wyjazd</Act></> : null}
                       <Link href={href} className="btn">{trip.notes.length === 0 ? 'Popraw i opisz' : 'Otwórz'}</Link>
                     </div>
                   </div>

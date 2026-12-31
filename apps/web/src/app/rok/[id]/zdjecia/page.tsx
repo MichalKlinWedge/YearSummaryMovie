@@ -26,12 +26,12 @@ export default async function Photos({ params, searchParams }: { params: Promise
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-4">Zdjęcia</h1>
-        {Object.entries(filters).map(([key, filter]) => <Link key={key} href={`?pokaz=${key}`} aria-current={key === active ? 'page' : undefined} className={`btn ${key === active ? 'border-ink bg-ink text-white hover:border-ink' : ''}`}>{filter.label}</Link>)}
+        {Object.entries(filters).map(([key, filter]) => <Link key={key} href={`?pokaz=${key}`} aria-current={key === active ? 'page' : undefined} className={`btn btn-plain ${key === active ? 'border-ink bg-ink text-white hover:border-ink' : ''}`}>{filter.label}</Link>)}
         {project.settings.aiPhotos ? <Act className="btn ml-auto" run={runJob.bind(null, project.id, 'photos_ai')} ask={await photoAiAsk(db, project.id)}>Oceń zdjęcia przez AI</Act> : null}
       </div>
       <p className="hint">{active === 'ukryte' ? 'Powtórki z serii i nieostre zdjęcia chowam automatycznie. Otwórz zdjęcie, żeby je przywrócić.' : 'Gwiazdka daje zdjęciu pierwszeństwo w filmie. Kliknij zdjęcie, żeby dodać podpis, ukryć je albo zmienić wyjazd.'} Plików: {total}.</p>
       {items.length > 0 ? <MediaGrid items={items} trips={list} /> : <p>Nic tu nie ma.</p>}
-      {total > PAGE ? <nav className="flex items-center gap-3">{page > 1 ? <Link className="btn" href={href(page - 1)}>Poprzednie</Link> : null}<span className="text-sm">Strona {page} z {Math.ceil(total / PAGE)}</span>{page * PAGE < total ? <Link className="btn" href={href(page + 1)}>Następne</Link> : null}</nav> : null}
+      {total > PAGE ? <nav className="flex items-center gap-3">{page > 1 ? <Link className="btn btn-plain" href={href(page - 1)}>Poprzednie</Link> : null}<span className="text-sm">Strona {page} z {Math.ceil(total / PAGE)}</span>{page * PAGE < total ? <Link className="btn btn-plain" href={href(page + 1)}>Następne</Link> : null}</nav> : null}
     </div>
   );
 }

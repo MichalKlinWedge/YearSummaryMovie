@@ -2,7 +2,7 @@
 
 import { DEFAULT_VOICE, VOICES } from '@film/ai';
 import { CONCEPTS, type ConceptId, DEFAULT_BPM, type Draft, FILM_LENGTHS, onlyTrips, SCENE_TYPES, SceneParams, SHORT_LENGTHS, storyboard, THEMES, type Tone, TONES, TRIP_SCENES, type ViewType } from '@film/core';
-import { type Db, dataFile, enqueue, films, type FilmSnapshot, filmVersions, loadStory, loadYear, newId, renders, scenes, shareLinks, trips } from '@film/db';
+import { copyFilm, type Db, dataFile, enqueue, films, type FilmSnapshot, filmVersions, freeFilmName, loadStory, loadYear, newId, renders, scenes, shareLinks, trips } from '@film/db';
 import { and, eq, inArray, max } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
@@ -20,6 +20,8 @@ const FilmForm = z.object({
   title: z.string().min(1, 'Podaj tytuł.').max(160), concept: z.enum(CONCEPTS), lengthS: z.coerce.number().refine((value) => (FILM_LENGTHS as readonly number[]).includes(value)), format: z.enum(['16:9', '9:16']), tone: z.enum(TONES),
   voice: z.string().refine((value) => VOICES.some((voice) => voice.name === value)), theme: z.enum(THEMES), subtitles: z.boolean(),
 });
+/** Wpisana nazwa scenariusza albo `fallback`, zawsze inna niż pozostałe w roku. */
+const readName = (db: Db, projectId: string, form: FormData, fallback: string, exceptId?: string) => freeFilmName(db, projectId, z.string().max(160, 'Nazwa scenariusza jest za długa.').parse(text(form, 'name')) || fallback, exceptId);
 const readFilm = (form: FormData) => FilmForm.parse({ title: text(form, 'title'), concept: text(form, 'concept'), lengthS: text(form, 'lengthS'), format: text(form, 'format'), tone: text(form, 'tone'), voice: text(form, 'voice') || DEFAULT_VOICE, theme: text(form, 'theme'), subtitles: form.get('subtitles') === 'on' });
 
 /** Wyjazdy zaznaczone w formularzu; `null` = wszystkie, także te potwierdzone później. */
@@ -39,7 +41,7 @@ export async function createFilm(projectId: string, _: Result, form: FormData): 
     const data = onlyTrips(await loadYear(db, projectId, webUrls()), film.tripIds);
     const highlights = project.concepts?.picks.find((pick) => pick.id === film.concept)?.highlights ?? [];
     const id = newId();
-    await db.insert(films).values({ id, projectId, ...film });
+    await db.insert(films).values({ id, projectId, name: await readName(db, projectId, form, film.title), ...film });
     await insertScenes(db, id, storyboard(data, { ...film, highlights }));
     await enqueue(db, projectId, 'script', { filmId: id });
     await enqueue(db, projectId, 'beat', { filmId: id, propose: 'first' });
@@ -53,7 +55,8 @@ export async function createShort(projectId: string, _: Result, form: FormData):
     const lengthS = z.coerce.number().refine((value) => (SHORT_LENGTHS as readonly number[]).includes(value)).parse(text(form, 'lengthS'));
     const tripIds = await readTrips(db, projectId, form);
     const id = newId();
-    await db.insert(films).values({ id, projectId, tripIds, kind: 'short', title: `${project.title} (short)`.slice(0, 160), concept: 'atlas', lengthS, format: text(form, 'format') === '16:9' ? '16:9' : '9:16', tone: 'zartobliwy', voice: DEFAULT_VOICE, theme: z.enum(THEMES).parse(text(form, 'theme') || 'atlas'), subtitles: false });
+    const title = `${project.title} (short)`.slice(0, 160);
+    await db.insert(films).values({ id, projectId, tripIds, kind: 'short', name: await readName(db, projectId, form, title), title, concept: 'atlas', lengthS, format: text(form, 'format') === '16:9' ? '16:9' : '9:16', tone: 'zartobliwy', voice: DEFAULT_VOICE, theme: z.enum(THEMES).parse(text(form, 'theme') || 'atlas'), subtitles: false });
     await insertScenes(db, id, [{ type: 'beat', params: { lengthS, bpm: DEFAULT_BPM } }]);
     await enqueue(db, projectId, 'script', { filmId: id });
     await enqueue(db, projectId, 'beat', { filmId: id, propose: 'first' });
@@ -61,15 +64,18 @@ export async function createShort(projectId: string, _: Result, form: FormData):
   });
 }
 
-/** Zmiana ustawień. Nowa koncepcja albo długość nie rusza scen, dopóki użytkownik nie ułoży ich od nowa. */
+/** Zmiana ustawień. Nowa koncepcja albo długość nie rusza scen, dopóki użytkownik nie ułoży ich od nowa. Z `copy` w formularzu ustawienia trafiają do nowego scenariusza (`value`), a ten zostaje bez zmian. */
 export async function saveFilm(filmId: string, _: Result, form: FormData): Promise<Result> {
   return act(async () => {
     const { db, film } = await ownFilm(filmId);
-    const change = { ...readFilm(form), tripIds: await readTrips(db, film.projectId, form) };
-    if (film.kind === 'short') await db.update(films).set({ title: change.title, format: change.format, theme: change.theme, tripIds: change.tripIds }).where(eq(films.id, filmId));
-    else await db.update(films).set(change).where(eq(films.id, filmId));
+    const all = { ...readFilm(form), tripIds: await readTrips(db, film.projectId, form) };
+    const change = film.kind === 'short' ? { title: all.title, format: all.format, theme: all.theme, tripIds: all.tripIds } : all;
+    const copy = form.has('copy');
+    const name = await readName(db, film.projectId, form, change.title, copy ? undefined : filmId);
+    const value = copy ? await copyFilm(db, filmId, { ...change, name }) : undefined;
+    if (!copy) await db.update(films).set({ ...change, name }).where(eq(films.id, filmId));
     const added = film.tripIds !== null && (change.tripIds === null || change.tripIds.some((id) => !film.tripIds!.includes(id)));
-    return { done: film.kind === 'film' && added ? 'Zapisane. Sceny dodanych wyjazdów pojawią się po „Ułóż sceny od nowa”.' : 'Zapisane.' };
+    return { done: `Zapisany ${copy ? 'nowy ' : ''}scenariusz „${name}”.${film.kind === 'film' && added ? ' Sceny dodanych wyjazdów pojawią się po „Ułóż sceny od nowa”.' : ''}`, ...(value ? { value } : {}) };
   });
 }
 export async function removeFilm(filmId: string): Promise<Result> {

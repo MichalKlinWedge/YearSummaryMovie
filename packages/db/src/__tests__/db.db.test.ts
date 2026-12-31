@@ -1,11 +1,11 @@
 import { sample } from '@film/core/fixture';
 import { eq } from 'drizzle-orm';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { activity, addMedia, claim, connect, type Db, enqueue, fail, FatalError, films, finish, homes, jobs, legs, loadFacts, loadFilm, loadYear, media, moveLegDates, newId, notes, openDb, projects, rebuildLegs, refreshFacts, saveTemp, scenes, stops, trips, users } from '../index.ts';
+import { activity, addMedia, claim, connect, copyFilm, dataFile, type Db, enqueue, fail, FatalError, films, finish, freeFilmName, homes, jobs, legs, loadFacts, loadFilm, loadStory, loadYear, media, moveLegDates, narrationHash, narrations, newId, notes, openDb, projects, rebuildLegs, refreshFacts, saveTemp, scenes, stops, trips, users } from '../index.ts';
 
 let db: Db;
 const [userId, projectId] = [newId(), newId()];
@@ -44,7 +44,7 @@ describe('dane roku', () => {
     await refreshFacts(db, projectId, year);
     expect(await loadFacts(db, projectId)).toEqual(before);
 
-    await db.insert(films).values({ id: filmId, projectId, title: 'F', concept: 'atlas', lengthS: 60, format: '16:9', tone: 'cieply', voice: 'Sulafat', theme: 'atlas' });
+    await db.insert(films).values({ id: filmId, projectId, name: 'F', title: 'F', concept: 'atlas', lengthS: 60, format: '16:9', tone: 'cieply', voice: 'Sulafat', theme: 'atlas' });
     await db.insert(scenes).values([{ filmId, position: 1, type: 'title', params: {}, text: 'Rok 2026.', factIds: [] }, { filmId, position: 2, type: 'travel', tripId, params: { pass: true }, text: '', factIds: [] }, { filmId, position: 3, type: 'track', tripId, params: {}, text: '', factIds: [] }]);
     const film = await loadFilm(db, filmId, urls);
     expect(film.props.scenes.map((scene) => scene.view.type)).toEqual(['title', 'travel']);
@@ -136,6 +136,58 @@ describe('wgrywanie', () => {
       expect(await at()).toEqual([{ id: added.id, tripId: first }]);
       expect(await add({ tripId: second, move: true })).toEqual({ id: added.id, was: 'moved' });
       expect(await at()).toEqual([{ id: added.id, tripId: second }]);
+    } finally {
+      await db.delete(projects).where(eq(projects.id, id));
+      if (before === undefined) delete process.env.DATA_DIR;
+      else process.env.DATA_DIR = before;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('scenariusze', () => {
+  it('kopia ma własne sceny, nagrania i muzykę, a stary scenariusz się nie zmienia', async () => {
+    const [dir, before] = [await mkdtemp(path.join(tmpdir(), 'film-scenariusz-')), process.env.DATA_DIR];
+    process.env.DATA_DIR = dir;
+    const [id, filmId] = [newId(), newId()];
+    try {
+      await db.insert(projects).values({ id, userId, year: 2022, title: 'Scenariusze', settings: {} });
+      const music = { file: `music/${filmId}/a.flac`, name: 'Podkład', volume: 0.3, skipS: 2, bpm: 90 };
+      await db.insert(films).values({ id: filmId, projectId: id, name: 'Rodzinny', title: 'Rok', concept: 'atlas', lengthS: 60, format: '16:9', tone: 'cieply', voice: 'Sulafat', theme: 'atlas', music });
+      await db.insert(scenes).values([{ filmId, position: 1, type: 'title', params: { heading: 'Start' }, text: 'Mój tekst.', locked: true, factIds: [] }, { filmId, position: 2, type: 'outro', params: {}, text: '', factIds: [] }]);
+      const hash = narrationHash('Mój tekst.', 'Sulafat');
+      const voice = `narration/${filmId}/${hash}.wav`;
+      for (const [file, body] of [[voice, 'głos'], [music.file, 'muzyka']] as const) {
+        await mkdir(path.dirname(dataFile(file)), { recursive: true });
+        await writeFile(dataFile(file), body);
+      }
+      // Drugie nagranie bez pliku na dysku nie przechodzi do kopii.
+      await db.insert(narrations).values([{ filmId, hash, file: voice, ms: 1500, model: 'm' }, { filmId, hash: 'f'.repeat(40), file: `narration/${filmId}/brak.wav`, ms: 1, model: 'm' }]);
+      const [first, last] = await loadStory(db, filmId);
+      await enqueue(db, id, 'script', { filmId, keys: [last!.key] });
+      const old = await loadFilm(db, filmId, urls);
+
+      const copyId = await copyFilm(db, filmId, { name: 'Lotniczy', title: 'Loty', format: '9:16' });
+      const copy = await loadFilm(db, copyId, urls);
+      expect(copy.film).toMatchObject({ name: 'Lotniczy', title: 'Loty', format: '9:16', tone: 'cieply', music: { ...music, file: `music/${copyId}/a.flac` } });
+      expect(copy.story.map(({ key: _, ...scene }) => scene)).toEqual(old.story.map(({ key: _, ...scene }) => scene));
+      expect(copy.props.scenes[0]!.audio?.ms).toBe(1500);
+      expect(copy.missingVoice).toEqual([]);
+      expect(await db.select().from(narrations).where(eq(narrations.filmId, copyId))).toHaveLength(1);
+      expect((await db.select().from(jobs).where(eq(jobs.projectId, id))).map((job) => job.data)).toContainEqual({ filmId: copyId, keys: [copy.story[1]!.key] });
+
+      await db.update(scenes).set({ text: 'Inny.' }).where(eq(scenes.id, copy.story[0]!.key));
+      expect((await loadStory(db, filmId))[0]).toEqual(first);
+      expect((await loadFilm(db, filmId, urls)).film).toEqual(old.film);
+      // Usunięcie starego nie zabiera kopii plików.
+      await db.delete(films).where(eq(films.id, filmId));
+      for (const kind of ['narration', 'music']) await rm(dataFile(`${kind}/${filmId}`), { recursive: true, force: true });
+      expect(await readFile(dataFile(`narration/${copyId}/${hash}.wav`), 'utf8')).toBe('głos');
+      expect(await readFile(dataFile(`music/${copyId}/a.flac`), 'utf8')).toBe('muzyka');
+
+      expect(await freeFilmName(db, id, 'Nowy')).toBe('Nowy');
+      expect(await freeFilmName(db, id, 'lotniczy')).toBe('lotniczy (2)');
+      expect(await freeFilmName(db, id, 'Lotniczy', copyId)).toBe('Lotniczy');
     } finally {
       await db.delete(projects).where(eq(projects.id, id));
       if (before === undefined) delete process.env.DATA_DIR;

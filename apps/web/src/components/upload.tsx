@@ -93,7 +93,7 @@ export function Upload({ projectId, tripId, compact = false }: { projectId: stri
           {compact ? null : <p className="font-display text-lg font-semibold">Upuść tu zdjęcia z całego roku</p>}
           <p className="hint">{compact ? 'Zdjęcia, klipy i ślad GPX do tego wyjazdu.' : 'Cały folder, ZIP z Google Takeout, klipy, ślady GPX albo plik roku z Expedition Plannera.'}</p>
           <div className={`mt-3 flex flex-wrap gap-2 ${compact ? '' : 'justify-center'}`}>
-            <button type="button" className={compact ? 'btn' : 'btn btn-main'} onClick={() => files.current?.click()}>Wybierz pliki</button>
+            <button type="button" className="btn" onClick={() => files.current?.click()}>Wybierz pliki</button>
             <button type="button" className="btn" onClick={() => folder.current?.click()}>Wybierz folder</button>
           </div>
         </>

@@ -8,3 +8,4 @@ export * from './paths.ts';
 export * from './places.ts';
 export * from './ingest.ts';
 export * from './exchange.ts';
+export * from './scenario.ts';

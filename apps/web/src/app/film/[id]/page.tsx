@@ -12,7 +12,7 @@ import { ownFilm, tripChoices, webUrls } from '@/lib/server';
 
 type Props = { params: Promise<{ id: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  return { title: (await ownFilm((await params).id)).film.title };
+  return { title: (await ownFilm((await params).id)).film.name };
 }
 
 export default async function FilmPage({ params }: Props) {
@@ -32,7 +32,7 @@ export default async function FilmPage({ params }: Props) {
     <Shell crumbs={[{ href: `/rok/${project.id}`, label: project.title }, { href: `/rok/${project.id}/filmy`, label: 'Filmy' }]}>
       <Activity projectId={project.id} first={jobs} />
       <Editor
-        film={{ id: film.id, kind: film.kind, title: film.title, concept: film.concept, lengthS: film.lengthS, format: film.format, tone: film.tone, voice: film.voice, theme: film.theme, subtitles: film.subtitles, tripIds: film.tripIds, music: film.music ? { name: film.music.name, volume: film.music.volume, skipS: film.music.skipS, bpm: film.music.bpm, own: !film.music.mood } : null }}
+        film={{ id: film.id, kind: film.kind, name: film.name, title: film.title, concept: film.concept, lengthS: film.lengthS, format: film.format, tone: film.tone, voice: film.voice, theme: film.theme, subtitles: film.subtitles, tripIds: film.tripIds, music: film.music ? { name: film.music.name, volume: film.music.volume, skipS: film.music.skipS, bpm: film.music.bpm, own: !film.music.mood } : null }}
         props={props}
         seconds={filmFrames(props.scenes) / FPS}
         ai={Boolean(process.env.GEMINI_API_KEY)}

@@ -189,6 +189,8 @@ export const films = mysqlTable('films', {
   id: id(),
   projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   kind: mysqlEnum('kind', ['film', 'short']).notNull().default('film'),
+  /** Nazwa scenariusza na liście; w filmie widać `title`. */
+  name: varchar('name', { length: 160 }).notNull(),
   title: varchar('title', { length: 160 }).notNull(),
   concept: varchar('concept', { length: 32 }).notNull(),
   lengthS: int('length_s').notNull(),

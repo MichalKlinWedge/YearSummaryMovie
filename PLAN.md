@@ -170,7 +170,7 @@ data/             zdjęcia, nagrania, rendery (poza gitem)
 | `media_analysis` | media_id, opis, ostrość, podobieństwo, model |
 | `notes` | trip_id, data, treść |
 | `facts` | project_id, trip_id, rodzaj, treść, wartość, jednostka, źródło, source_ref, stan |
-| `films` | project_id, wybrane wyjazdy (JSON, puste = wszystkie), koncepcja, długość, format, ton, głos, motyw, muzyka |
+| `films` | project_id, nazwa scenariusza, tytuł, wybrane wyjazdy (JSON, puste = wszystkie), koncepcja, długość, format, ton, głos, motyw, muzyka |
 | `film_versions` | film_id, numer, scenariusz (JSON), utworzono |
 | `scenes` | film_id, kolejność, typ, trip_id, parametry (JSON), tekst, zatwierdzone, fact_ids (JSON) |
 | `narrations` | scene_id, odcisk, głos, model, ścieżka, czas trwania |

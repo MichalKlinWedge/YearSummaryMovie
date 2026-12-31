@@ -44,7 +44,7 @@ export function MediaGrid({ items, trips = [] }: { items: GridItem[]; trips?: { 
                 <Act run={editMedia.bind(null, current.id, { hidden: !current.hidden })}>{current.hidden ? 'Pokaż w filmie' : 'Nie pokazuj w filmie'}</Act>
                 {trips.length > 0 ? <select className="field w-auto" aria-label="Wyjazd" value={current.tripId ?? ''} disabled={pending} onChange={(event) => act(() => editMedia(current.id, { tripId: event.target.value || null }))}><option value="">Bez wyjazdu</option>{trips.map((trip) => <option key={trip.id} value={trip.id}>{trip.title}</option>)}</select> : null}
                 <Act className="btn btn-quiet" run={() => removeMedia(current.id)} ask="Usunąć ten plik z aplikacji? Oryginał w Twoim folderze zostaje.">Usuń</Act>
-                <button type="button" className="btn btn-main ml-auto" onClick={() => setOpen(null)}>Zamknij</button>
+                <button type="button" className="btn ml-auto" onClick={() => setOpen(null)}>Zamknij</button>
               </div>
             </div>
           </div>

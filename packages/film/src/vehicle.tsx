@@ -9,6 +9,11 @@ export function Vehicle({ mode, size, color }: { mode: TravelMode; size: number;
   );
 }
 
+/** Ta sama sylwetka jako zwykła ikona w tekście strony, bez cienia i pozycjonowania. */
+export function VehicleIcon({ mode, className }: { mode: TravelMode; className?: string }) {
+  return <svg viewBox="-50 -50 100 100" className={className} aria-hidden><g fill="currentColor" stroke="#fff" strokeWidth={3.5} strokeLinejoin="round">{SHAPE[mode]}</g></svg>;
+}
+
 const wheel = (x: number, r = 8) => <circle key={x} cx={x} cy={16} r={r} fill="#2b2b2b" />;
 const glass = { fill: '#fff', stroke: 'none' };
 

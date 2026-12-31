@@ -1,5 +1,6 @@
 import { arcLine, counted, dateRange, daysBetween, type LngLat, TRAVEL_LABEL, TRIP_KIND_LABEL, yearStats } from '@film/core';
-import { loadYear, media, trips } from '@film/db';
+import { loadYear, media, people, tripPeople, trips } from '@film/db';
+import { VehicleIcon } from '@film/film/vehicle';
 import { and, asc, count, eq, isNull } from 'drizzle-orm';
 import Link from 'next/link';
 
@@ -11,11 +12,13 @@ import { ownProject, webUrls } from '@/lib/server';
 
 export default async function Year({ params }: { params: Promise<{ id: string }> }) {
   const { db, project } = await ownProject((await params).id);
-  const [data, states, [loose], [all]] = await Promise.all([
+  const [data, states, [loose], [all], who] = await Promise.all([
     loadYear(db, project.id, webUrls(), ['confirmed', 'proposed']),
     db.select({ id: trips.id, title: trips.title, state: trips.state, source: trips.source, start: trips.start, end: trips.end }).from(trips).where(eq(trips.projectId, project.id)).orderBy(asc(trips.start)),
     db.select({ n: count() }).from(media).where(and(eq(media.projectId, project.id), isNull(media.tripId), eq(media.hidden, false))),
     db.select({ n: count() }).from(media).where(eq(media.projectId, project.id)),
+    // Z bazy, a nie z loadYear: tam są tylko osoby ze zgodą na imię w filmie, a tę stronę widzi tylko właściciel.
+    db.select({ tripId: tripPeople.tripId, id: people.id, name: people.name }).from(tripPeople).innerJoin(people, eq(people.id, tripPeople.personId)).innerJoin(trips, eq(trips.id, tripPeople.tripId)).where(eq(trips.projectId, project.id)).orderBy(asc(people.name)),
   ]);
   const state = new Map(states.map((trip) => [trip.id, trip]));
   const waiting = states.filter((trip) => trip.state === 'proposed');
@@ -60,16 +63,19 @@ export default async function Year({ params }: { params: Promise<{ id: string }>
             const proposed = state.get(trip.id)?.state === 'proposed';
             const href = `/rok/${project.id}/wyjazd/${trip.id}`;
             const first = trip.legs.find((leg) => !leg.track);
+            const crew = who.filter((person) => person.tripId === trip.id);
             return (
               <article key={trip.id} id={`w-${trip.id}`} className={`card scroll-mt-4 overflow-hidden sm:flex ${proposed ? 'border-dashed border-clay' : ''}`}>
                 <Link href={href} tabIndex={-1} aria-hidden className="grid h-36 shrink-0 grid-cols-3 gap-0.5 bg-sand sm:h-auto sm:w-64 sm:grid-cols-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   {[...trip.photos].sort((a, b) => b.score - a.score).slice(0, 3).map((photo, i) => <img key={photo.id} src={photo.url.replace('film.jpg', 'thumb.jpg')} alt="" loading="lazy" className={`h-full w-full object-cover ${i === 0 ? 'sm:col-span-2' : ''} sm:max-h-24`} />)}
                 </Link>
-                <div className="flex min-w-0 flex-1 flex-col gap-2 p-4">
-                  <div className="flex flex-wrap items-baseline gap-x-3"><h2><Link href={href} className="hover:underline">{trip.title}</Link></h2><span className="text-sm text-soft">{dateRange(trip.start, trip.end)}, {counted(daysBetween(trip.start, trip.end), 'dzień', 'dni', 'dni')}</span></div>
+                <div className="relative flex min-w-0 flex-1 flex-col gap-2 p-4">
+                  {first ? <span title={TRAVEL_LABEL[first.mode]} className="absolute top-3 right-4 text-clay"><VehicleIcon mode={first.mode} className="h-9 w-9" /></span> : null}
+                  <div className={`flex flex-wrap items-baseline gap-x-3 ${first ? 'pr-12' : ''}`}><h2><Link href={href} className="hover:underline">{trip.title}</Link></h2><span className="text-sm text-soft">{dateRange(trip.start, trip.end)}, {counted(daysBetween(trip.start, trip.end), 'dzień', 'dni', 'dni')}</span></div>
                   <p className="text-sm">{trip.stops.map((stop) => stop.name).join(' → ') || 'Bez miejsca na mapie'}{first ? ` · ${TRAVEL_LABEL[first.mode]}, ${counted(first.km, 'kilometr', 'kilometry', 'kilometrów')}` : ''}</p>
                   <p className="flex flex-wrap gap-1.5">{trip.kind === 'inne' ? null : <span className="pill">{TRIP_KIND_LABEL[trip.kind]}</span>}<span className="pill">{counted(trip.photos.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}</span>{trip.notes.length > 0 ? <span className="pill">{counted(trip.notes.length, 'notatka', 'notatki', 'notatek')}</span> : null}{trip.rating ? <span className="pill">ocena {trip.rating} z 5</span> : null}</p>
+                  {crew.length > 0 ? <ul aria-label="Uczestnicy" className="flex flex-wrap gap-1.5">{crew.map((person) => <li key={person.id} className="pill border border-line bg-sheet">{person.name}</li>)}</ul> : null}
                   <div className="mt-auto flex flex-wrap gap-2 pt-1">
                     {proposed ? <><Act className="btn btn-main" run={setTripState.bind(null, trip.id, 'confirmed')}>Potwierdź</Act><Act className="btn" run={setTripState.bind(null, trip.id, 'rejected')}>To nie wyjazd</Act></> : null}
                     <Link href={href} className="btn">{trip.notes.length === 0 ? 'Popraw i opisz' : 'Otwórz'}</Link>

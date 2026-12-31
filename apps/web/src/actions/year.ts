@@ -16,7 +16,9 @@ export async function saveSettings(projectId: string, _: Result, form: FormData)
     const km = (name: string, low: number, high: number) => (text(form, name) === '' ? undefined : z.coerce.number().min(low).max(high).parse(text(form, name)));
     const next = text(form, 'next').split('\n').map((line) => line.split('|').map((part) => part.trim())).filter(([title]) => title).slice(0, 10).map(([title, when]) => ({ title: title!.slice(0, 60), when: (when ?? '').slice(0, 40) }));
     const [homeKm, farKm] = [km('homeKm', 1, 500), km('farKm', 1, 2000)];
+    const { aiText, aiSpeech } = project.settings;
     const settings = {
+      ...(aiText ? { aiText } : {}), ...(aiSpeech ? { aiSpeech } : {}),
       ...(homeKm ? { homeKm } : {}), ...(farKm ? { farKm } : {}), next, aiPhotos: form.get('aiPhotos') === 'on', weather: form.get('weather') === 'on',
       knownCountries: [...new Set(text(form, 'knownCountries').toUpperCase().match(/\b[A-Z]{2}\b/g) ?? [])],
     };
@@ -24,6 +26,18 @@ export async function saveSettings(projectId: string, _: Result, form: FormData)
     await recount(db, projectId);
     if (settings.homeKm !== project.settings.homeKm || settings.farKm !== project.settings.farKm) await enqueue(db, projectId, 'detect', {}, { once: true });
     return { done: 'Zapisane.' };
+  });
+}
+
+const ModelId = z.string().regex(/^[\w.-]{0,80}$/, 'Wybierz model z listy.');
+/** Pusty wybór = model dobiera aplikacja. */
+export async function saveModels(projectId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownProject(projectId);
+    const { aiText: _text, aiSpeech: _speech, ...rest } = project.settings;
+    const [aiText, aiSpeech] = [ModelId.parse(text(form, 'aiText')), ModelId.parse(text(form, 'aiSpeech'))];
+    await db.update(projects).set({ settings: { ...rest, ...(aiText ? { aiText } : {}), ...(aiSpeech ? { aiSpeech } : {}) } }).where(eq(projects.id, projectId));
+    return { done: 'Zapisane. Uruchom zadanie jeszcze raz.' };
   });
 }
 

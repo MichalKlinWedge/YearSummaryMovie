@@ -18,14 +18,15 @@ export class AiError extends Error {
 }
 
 export type Usage = { model: string; inputTokens: number; outputTokens: number; ok: boolean };
-export type AiConfig = { key: string; textModel?: string | undefined; speechModel?: string | undefined; onUsage?: (usage: Usage) => void | Promise<void>; fetch?: typeof fetch };
+/** `textModel`, `speechModel`: jedyne modele zamiast listy Google. `firstText`, `firstSpeech`: wybrane przez użytkownika, pytane przed pozostałymi. */
+export type AiConfig = { key: string; textModel?: string | undefined; speechModel?: string | undefined; firstText?: string | undefined; firstSpeech?: string | undefined; onUsage?: (usage: Usage) => void | Promise<void>; fetch?: typeof fetch };
 
 type Body = {
   candidates?: { content?: { parts?: { text?: string; inlineData?: { mimeType?: string; data?: string } }[] }; finishReason?: string }[];
   promptFeedback?: { blockReason?: string };
   usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
   error?: { message?: string; details?: { '@type'?: string; violations?: { quotaId?: string }[]; retryDelay?: string }[] };
-  models?: { name?: string; supportedGenerationMethods?: string[] }[];
+  models?: { name?: string; displayName?: string }[];
 };
 
 async function call(config: AiConfig, path: string, payload?: unknown, timeoutMs = 120_000, stop?: AbortSignal): Promise<Body> {
@@ -45,12 +46,13 @@ async function call(config: AiConfig, path: string, payload?: unknown, timeoutMs
     const daily = details.some((detail) => detail.violations?.some((each) => /per_?day/i.test(each.quotaId ?? '')));
     const free = details.some((detail) => detail.violations?.some((each) => /free_?tier/i.test(each.quotaId ?? ''))) ? ' Klucz jest na darmowym poziomie.' : '';
     const delay = Number.parseFloat(details.find((detail) => detail.retryDelay)?.retryDelay ?? '');
-    if (daily) throw new AiError(`Wyczerpany dzienny limit Gemini.${free} Spróbuj jutro albo włącz płatny poziom w Google AI Studio.`, undefined, true);
+    if (daily) throw new AiError(`Wyczerpany dzienny limit Gemini.${free} Wybierz inny model w ustawieniach roku, spróbuj jutro albo włącz płatny poziom w Google AI Studio.`, undefined, true);
     throw new AiError(`Limit zapytań Gemini na minutę.${free}`, (Number.isFinite(delay) ? Math.ceil(delay) : 30) * 1000, true);
   }
   if (response.status >= 500) throw new AiError(`Gemini chwilowo nie działa (HTTP ${response.status}).`, 20_000, true);
   if (response.status === 400 && /api key/i.test(said)) throw new AiError('Google nie przyjął klucza GEMINI_API_KEY.');
-  throw new AiError(`Gemini odmówił (HTTP ${response.status}): ${said.slice(0, 200)}`);
+  // 404: Google wycofał ten model albo nie daje go temu kluczowi; inny może działać.
+  throw new AiError(`Gemini odmówił (HTTP ${response.status}): ${said.slice(0, 200)}`, undefined, response.status === 404);
 }
 
 const version = (id: string) => Number(/gemini-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? 0);
@@ -65,17 +67,32 @@ export function pickModels(ids: readonly string[]): { text: string[]; speech: st
   };
 }
 
-const listed = new Map<string, Promise<string[]>>();
+export type Model = { id: string; name: string };
+const listed = new Map<string, Promise<Model[]>>();
+function list(config: AiConfig): Promise<Model[]> {
+  if (!listed.has(config.key)) listed.set(config.key, call(config, '?pageSize=200', undefined, 20_000).then((body) => (body.models ?? []).map((model) => {
+    const id = (model.name ?? '').replace(/^models\//, '');
+    return { id, name: model.displayName ?? id };
+  })));
+  return listed.get(config.key)!.catch((error: unknown) => {
+    listed.delete(config.key);
+    throw error;
+  });
+}
+
+/** Modele do wyboru w ustawieniach, od najnowszych: także podglądowe, Pro i Gemma, których aplikacja sama nie bierze. */
+export async function modelChoices(config: AiConfig): Promise<{ text: Model[]; speech: Model[] }> {
+  const all = (await list(config)).toSorted((a, b) => version(b.id) - version(a.id));
+  return {
+    // Starszych niż Gemini 3 Google nie daje już nowym kluczom.
+    text: all.filter(({ id }) => (/^gemini-[\d.]+-(flash|flash-lite|pro|carbon|helium|hydrogen|neon)(-preview)?$/.test(id) && version(id) >= 3) || /^gemma-\d+-[\w-]+-it$/.test(id)),
+    speech: all.filter(({ id }) => /^gemini-[\d.]+-(flash|flash-lite|pro)(-preview)?-tts(-preview)?$/.test(id)),
+  };
+}
+
+const first = (model: string | undefined, rest: readonly string[]) => (model ? [model, ...rest.filter((each) => each !== model)] : [...rest]);
 async function models(config: AiConfig) {
-  let ids: string[] = [];
-  if (!config.textModel || !config.speechModel) {
-    if (!listed.has(config.key)) listed.set(config.key, call(config, '?pageSize=200', undefined, 20_000).then((body) => (body.models ?? []).map((model) => (model.name ?? '').replace(/^models\//, ''))));
-    ids = await listed.get(config.key)!.catch((error: unknown) => {
-      listed.delete(config.key);
-      throw error;
-    });
-  }
-  const found = pickModels(ids);
+  const found = pickModels(config.textModel && config.speechModel ? [] : (await list(config)).map(({ id }) => id));
   return { text: config.textModel ? [config.textModel] : found.text, speech: config.speechModel ? [config.speechModel] : found.speech };
 }
 
@@ -141,7 +158,7 @@ export type Picture = { mimeType: string; data: string };
 export async function askJson<T>(config: AiConfig, schema: z.ZodType<T>, system: string, prompt: string, pictures: readonly Picture[] = []): Promise<T> {
   const found = (await models(config)).text;
   // Do opisania zdjęć wystarcza Flash-Lite, a jest dużo szybszy i tańszy.
-  const text = pictures.length > 0 ? found.toReversed() : found;
+  const text = first(config.firstText, pictures.length > 0 ? found.toReversed() : found);
   if (text.length === 0) throw new AiError('Na liście Google nie ma modelu Gemini Flash; podaj AI_MODEL_TEXT w .env.');
   const shape = `\nJSON Schema odpowiedzi: ${JSON.stringify(z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }))}`;
   let problem = '';
@@ -178,7 +195,7 @@ export const DEFAULT_VOICE = 'Sulafat';
 
 /** Nagranie tekstu (WAV). Tekst jest czytany dosłownie. Każdy model ma osobny limit i obciążenie, więc po odmowie próbujemy następnego. */
 export async function speak(config: AiConfig, text: string, voice: string): Promise<{ wav: Buffer; ms: number; model: string }> {
-  const { speech } = await models(config);
+  const speech = first(config.firstSpeech, (await models(config)).speech);
   if (speech.length === 0) throw new AiError('Na liście Google nie ma modelu Gemini TTS; podaj AI_MODEL_TTS w .env.');
   return firstFree(speech, async (model, stop) => {
     const body = await call(config, `/${encodeURIComponent(model)}:generateContent`, {
@@ -186,7 +203,7 @@ export async function speak(config: AiConfig, text: string, voice: string): Prom
       generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
     }, 120_000, stop);
     const audio = body.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data)?.inlineData;
-    if (!audio?.data) throw new AiError('Gemini nie zwrócił nagrania.', 10_000);
+    if (!audio?.data) throw new AiError('Gemini nie zwrócił nagrania.', 10_000, true);
     const wav = asWav(Buffer.from(audio.data, 'base64'), audio.mimeType ?? '');
     await config.onUsage?.({ model, inputTokens: body.usageMetadata?.promptTokenCount ?? 0, outputTokens: body.usageMetadata?.candidatesTokenCount ?? 0, ok: true });
     return { wav, ms: wavMs(wav), model };

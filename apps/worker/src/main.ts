@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { startAssets } from './assets.ts';
-import { createContext } from './context.ts';
+import { type Context, createContext } from './context.ts';
 import { conceptsJob, photosAiJob, scriptJob, voiceJob } from './jobs/ai.ts';
 import { detectJob } from './jobs/detect.ts';
 import { beatJob, importJob, weatherJob } from './jobs/extras.ts';
@@ -13,7 +13,7 @@ import { mediaJob } from './jobs/media.ts';
 import { renderJob } from './jobs/render.ts';
 
 /** Tory kolejki: render zajmuje cały komputer, więc idzie pojedynczo; zdjęcia po kilka naraz. */
-const RUN: Record<JobType, (context: ReturnType<typeof createContext>) => Promise<void>> = { media: mediaJob, detect: detectJob, photos_ai: photosAiJob, concepts: conceptsJob, script: scriptJob, voice: voiceJob, render: renderJob, import_ep: importJob, weather: weatherJob, beat: beatJob };
+const RUN: Record<JobType, (context: Context) => Promise<void>> = { media: mediaJob, detect: detectJob, photos_ai: photosAiJob, concepts: conceptsJob, script: scriptJob, voice: voiceJob, render: renderJob, import_ep: importJob, weather: weatherJob, beat: beatJob };
 const LANES: { types: JobType[]; count: number }[] = [
   { types: ['media'], count: 4 },
   { types: ['detect', 'import_ep', 'beat', 'weather'], count: 1 },
@@ -33,7 +33,7 @@ async function work(job: Job): Promise<void> {
   const from = Date.now();
   active.add(job.id);
   try {
-    await RUN[job.type](createContext(db, assets, job));
+    await RUN[job.type](await createContext(db, assets, job));
     await finish(db, job.id);
     if (Date.now() - from > 2000) console.log(`${job.type}: gotowe w ${((Date.now() - from) / 1000).toFixed(1)} s`);
   } catch (error) {

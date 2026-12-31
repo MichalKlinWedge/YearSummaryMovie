@@ -1,5 +1,6 @@
 import type { AiConfig } from '@film/ai';
-import { aiRuns, type Db, heartbeat, type Job, mediaFile, type Urls } from '@film/db';
+import { aiRuns, type Db, heartbeat, type Job, mediaFile, projects, type Urls } from '@film/db';
+import { eq } from 'drizzle-orm';
 
 import type { AssetServer } from './assets.ts';
 
@@ -15,14 +16,15 @@ export type Context = {
   urls: Urls;
 };
 
-export function createContext(db: Db, assets: AssetServer, job: Job): Context {
+export async function createContext(db: Db, assets: AssetServer, job: Job): Promise<Context> {
+  const [project] = await db.select({ settings: projects.settings }).from(projects).where(eq(projects.id, job.projectId));
   return {
     db, assets, job,
     progress: async (progress, step) => void (await heartbeat(db, job.id, { progress: Math.min(1, progress), ...(step ? { step: step.slice(0, 160) } : {}) })),
     ai: (purpose) => {
       const key = process.env.GEMINI_API_KEY?.trim();
       if (!key) return null;
-      return { key, textModel: process.env.AI_MODEL_TEXT || undefined, speechModel: process.env.AI_MODEL_TTS || undefined, onUsage: async (usage) => void (await db.insert(aiRuns).values({ projectId: job.projectId, purpose, ...usage })) };
+      return { key, textModel: process.env.AI_MODEL_TEXT || undefined, speechModel: process.env.AI_MODEL_TTS || undefined, firstText: project?.settings.aiText, firstSpeech: project?.settings.aiSpeech, onUsage: async (usage) => void (await db.insert(aiRuns).values({ projectId: job.projectId, purpose, ...usage })) };
     },
     urls: { media: (item) => `${assets.base}/${mediaFile(item)}`, file: (path) => `${assets.base}/${path}` },
   };

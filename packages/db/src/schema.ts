@@ -54,7 +54,7 @@ export const homes = mysqlTable('homes', {
   to: date('valid_to', { mode: 'string' }),
 });
 
-export type ProjectSettings = { homeKm?: number; farKm?: number; aiPhotos?: boolean; weather?: boolean; knownCountries?: string[]; next?: { title: string; when: string }[] };
+export type ProjectSettings = { homeKm?: number; farKm?: number; aiPhotos?: boolean; /** Modele Gemini wybrane do tekstów i do lektora; brak = dobiera aplikacja. */ aiText?: string; aiSpeech?: string; weather?: boolean; knownCountries?: string[]; next?: { title: string; when: string }[] };
 export const projects = mysqlTable('year_projects', {
   id: id(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),

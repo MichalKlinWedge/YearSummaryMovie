@@ -29,6 +29,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./theme": "./src/theme.ts",
+    "./vehicle": "./src/vehicle.tsx",
     "./src/entry.tsx": "./src/entry.tsx"
   }
 }

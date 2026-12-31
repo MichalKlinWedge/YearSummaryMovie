@@ -2,7 +2,7 @@ import { computedFacts, storyboard, type StoryScene } from '@film/core';
 import { sample } from '@film/core/fixture';
 import { describe, expect, it, vi } from 'vitest';
 
-import { type AiConfig, AiError, asWav, describePhotos, pickModels, proposeConcepts, speak, wavMs, writeScript } from '../index.ts';
+import { type AiConfig, AiError, asWav, describePhotos, modelChoices, pickModels, proposeConcepts, speak, wavMs, writeScript } from '../index.ts';
 
 const facts = computedFacts(sample).map((fact, i) => ({ ...fact, id: `f${i}`, state: 'confirmed' as const }));
 const scenes: (StoryScene & { ms: number })[] = storyboard(sample, { concept: 'atlas', lengthS: 60, format: '16:9', theme: 'atlas', tone: 'cieply' }).map((draft, i) => ({ ...draft, key: `s${i}`, text: i === 0 ? 'Mój tekst.' : '', locked: i === 0, factIds: [], ms: 5000 }));
@@ -45,6 +45,26 @@ describe('Gemini', () => {
     const error = await describePhotos(config, picture).catch((each: unknown) => each);
     expect((error as AiError).retryAfterMs).toBe(20_000);
     expect(names().slice(3)).toEqual(['gemini-7-flash', 'gemini-7-flash-lite']);
+  });
+  it('wybrany model pyta pierwszy, a po wyczerpanym limicie albo wycofaniu ruszają pozostałe', async () => {
+    const daily = { status: 429, body: { error: { details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] }] } } };
+    const { config, asked } = fake([{ photos: [] }, { status: 404, body: {} }, { photos: [] }, daily, daily]);
+    const names = () => asked.map(({ url }) => /models\/([^:]+)/.exec(url)![1]);
+    const picture = [{ mimeType: 'image/jpeg', data: 'x' }];
+    config.textModel = 'gemini-5-flash';
+    await describePhotos({ ...config, firstText: 'gemini-5-pro' }, picture);
+    await describePhotos({ ...config, firstText: 'gemini-5-stary' }, picture);
+    expect(names()).toEqual(['gemini-5-pro', 'gemini-5-stary', 'gemini-5-flash']);
+    const error = await speak({ ...config, speechModel: 'gemini-5-flash-tts', firstSpeech: 'gemini-5-pro-tts' }, 'Dzień dobry.', 'Sulafat').catch((each: unknown) => each);
+    expect(names().slice(3)).toEqual(['gemini-5-pro-tts', 'gemini-5-flash-tts']);
+    expect((error as AiError).message).toContain('Wybierz inny model');
+  });
+  it('do wyboru daje tylko modele do tekstu i do mowy', async () => {
+    const ids = ['gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-3.8-flash-image', 'gemini-3.5-transcribe', 'gemini-4-carbon', 'gemma-4-31b-it', 'gemini-embedding-2', 'gemini-2.5-pro-preview-tts', 'gemini-3.1-flash-tts-preview'];
+    const { config } = fake([{ raw: { models: ids.map((id) => ({ name: `models/${id}`, displayName: id.toUpperCase() })) } }]);
+    const choices = await modelChoices(config);
+    expect(choices.text.map(({ id }) => id).toSorted()).toEqual(['gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-4-carbon', 'gemma-4-31b-it']);
+    expect(choices.speech).toEqual([{ id: 'gemini-3.1-flash-tts-preview', name: 'GEMINI-3.1-FLASH-TTS-PREVIEW' }, { id: 'gemini-2.5-pro-preview-tts', name: 'GEMINI-2.5-PRO-PREVIEW-TTS' }]);
   });
   it('gdy model milczy, po 30 s pyta następny i przerywa pierwszy', async () => {
     vi.useFakeTimers();

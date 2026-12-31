@@ -1,4 +1,4 @@
-import { arcLine, dateRange, dayMonth, FACT_SOURCE_LABEL, type LngLat, TRIP_KIND_LABEL, TRIP_KINDS } from '@film/core';
+import { arcLine, dateRange, dayMonth, FACT_SOURCE_LABEL, type LngLat, TRAVEL_LABEL, TRAVEL_MODES, TRIP_KIND_LABEL, TRIP_KINDS } from '@film/core';
 import { facts, homeFor, legs, media, notes, people, stops, tripPeople, trips } from '@film/db';
 import { and, asc, eq, ne } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
@@ -68,10 +68,13 @@ export default async function Trip({ params }: { params: Promise<{ id: string; t
         <div className="space-y-6">
           {places.length > 0 ? <YearMap className="h-72" home={point(home)} trips={places.map((stop, i) => ({ id: stop.id, title: stop.name, at: point(stop), lines: i === 0 ? lines : [] }))} /> : null}
           <section className="card space-y-5 p-5">
-            <h2>Trasa</h2>
-            <Stops tripId={tripId} stops={places.map((stop) => ({ id: stop.id, name: stop.name, when: stop.from && stop.to ? dateRange(stop.from, stop.to) : '' }))} />
-            <ActionForm action={addStop.bind(null, tripId)} submit="Dodaj postój" quiet reset className="space-y-3"><CityField label="Nowy postój" /></ActionForm>
+            <h2>Miejsce i transport</h2>
+            <Stops tripId={tripId} stops={places.map((stop) => ({ id: stop.id, name: stop.name, when: stop.from && stop.to ? dateRange(stop.from, stop.to) : '', at: `${stop.lat},${stop.lng}` }))} />
             {rides.length > 0 ? <div><h3 className="mb-2 text-base">Przejazdy</h3><Legs tripId={tripId} legs={rides.map((leg) => ({ id: leg.id, from: at(leg.fromStopId)?.name ?? 'Dom', to: at(leg.toStopId)?.name ?? 'Dom', mode: leg.mode, km: leg.km, track: leg.track, name: leg.name }))} /></div> : null}
+            <ActionForm action={addStop.bind(null, tripId)} submit={places.length > 0 ? 'Dodaj postój' : 'Zapisz miejsce'} quiet reset className="space-y-3">
+              <CityField label={places.length > 0 ? 'Nowy postój' : 'Dokąd'} />
+              <Field label="Środek transportu"><select className="field" name="mode" defaultValue=""><option value="">Dobierz po odległości</option>{TRAVEL_MODES.map((mode) => <option key={mode} value={mode}>{TRAVEL_LABEL[mode]}</option>)}</select></Field>
+            </ActionForm>
           </section>
           <section className="card p-5">
             <h2 className="mb-3">Kto był</h2>

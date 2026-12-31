@@ -172,14 +172,31 @@ export async function addStop(tripId: string, _: Result, form: FormData): Promis
     const { db, project } = await ownTrip(tripId);
     const place = placeFrom(form);
     if (!place) throw new Said('Wybierz miejscowość z listy albo podaj współrzędne.');
+    const mode = text(form, 'mode') ? z.enum(TRAVEL_MODES).parse(text(form, 'mode')) : undefined;
     const [last] = await db.select({ at: max(stops.position) }).from(stops).where(eq(stops.tripId, tripId));
-    await db.insert(stops).values({ tripId, position: (last?.at ?? -1) + 1, name: place.name.slice(0, 160), country: place.country, lat: place.lat, lng: place.lng });
-    await changedTrip(db, project.id, tripId);
+    const id = newId();
+    await db.insert(stops).values({ id, tripId, position: (last?.at ?? -1) + 1, name: place.name.slice(0, 160), country: place.country, lat: place.lat, lng: place.lng });
+    await changedTrip(db, project.id, tripId, { stopId: id, mode });
   });
 }
-async function changedTrip(db: Db, projectId: string, tripId: string) {
+/** Inne miejsce tego samego postoju: kolejność, daty i środek transportu zostają, kilometry liczą się od nowa. */
+export async function moveStop(tripId: string, stopId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    const [stop] = await db.select({ id: stops.id }).from(stops).where(and(eq(stops.id, stopId), eq(stops.tripId, tripId)));
+    if (!stop) throw new Said('Nie ma takiego postoju.');
+    const place = placeFrom(form);
+    if (!place) throw new Said('Wybierz miejscowość z listy albo podaj współrzędne.');
+    await db.update(stops).set({ name: place.name.slice(0, 160), country: place.country, lat: place.lat, lng: place.lng }).where(eq(stops.id, stopId));
+    // Pogoda dotyczyła starego miejsca.
+    await db.delete(facts).where(and(eq(facts.projectId, project.id), eq(facts.key, `pogoda:${stopId}`)));
+    await changedTrip(db, project.id, tripId, { stopId });
+    return { done: 'Miejsce zmienione.' };
+  });
+}
+async function changedTrip(db: Db, projectId: string, tripId: string, changed?: Parameters<typeof rebuildLegs>[2]) {
   await db.update(trips).set({ state: 'confirmed' }).where(eq(trips.id, tripId));
-  await rebuildLegs(db, tripId);
+  await rebuildLegs(db, tripId, changed);
   await recount(db, projectId);
 }
 export async function editStop(tripId: string, stopId: string, change: { name?: string; move?: -1 | 1; remove?: true }): Promise<Result> {

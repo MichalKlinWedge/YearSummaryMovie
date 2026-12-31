@@ -21,8 +21,8 @@ export async function moveLegDates(db: Db, tripId: string, old: { start: string;
   }
 }
 
-/** Przejazdy dom → postoje → dom na nowo; środek transportu zostaje tam, gdzie para miejsc się nie zmieniła. */
-export async function rebuildLegs(db: Db, tripId: string): Promise<void> {
+/** Przejazdy dom → postoje → dom na nowo; środek transportu zostaje tam, gdzie para miejsc się nie zmieniła. `changed` to postój dodany albo przeniesiony: jego przejazdy dostają nowe kilometry i, gdy podany, środek transportu. */
+export async function rebuildLegs(db: Db, tripId: string, changed?: { stopId: string; mode?: TravelMode | undefined }): Promise<void> {
   const [trip] = await db.select({ start: trips.start, end: trips.end, userId: projects.userId }).from(trips).innerJoin(projects, eq(projects.id, trips.projectId)).where(eq(trips.id, tripId));
   const [places, old, home] = [await db.select().from(stops).where(eq(stops.tripId, tripId)).orderBy(asc(stops.position)), await db.select().from(legs).where(eq(legs.tripId, tripId)).orderBy(asc(legs.position)), await homeFor(db, trip!.userId, trip!.start)];
   const chain = home ? [null, ...places, null] : places;
@@ -33,7 +33,8 @@ export async function rebuildLegs(db: Db, tripId: string): Promise<void> {
     const km = Math.round(distanceKm(a, b));
     if (km < 5) return [];
     const known = old.find((leg) => !leg.track && leg.fromStopId === (from?.id ?? null) && leg.toStopId === (to?.id ?? null));
-    return [{ tripId, fromStopId: from?.id ?? null, toStopId: to?.id ?? null, mode: known?.mode ?? ((km >= 700 ? 'flight' : 'car') as TravelMode), km: known && known.km > 0 ? known.km : km, date: known?.date ?? (from === null ? trip!.start : to === null ? trip!.end : (to.from ?? null)) }];
+    const touched = changed !== undefined && (from?.id === changed.stopId || to?.id === changed.stopId);
+    return [{ tripId, fromStopId: from?.id ?? null, toStopId: to?.id ?? null, mode: (touched ? changed.mode : undefined) ?? known?.mode ?? ((km >= 700 ? 'flight' : 'car') as TravelMode), km: known && known.km > 0 && !touched ? known.km : km, date: known?.date ?? (from === null ? trip!.start : to === null ? trip!.end : (to.from ?? null)) }];
   });
   await db.delete(legs).where(and(eq(legs.tripId, tripId), eq(legs.track, false)));
   if (fresh.length > 0) await db.insert(legs).values(fresh.map((leg, position) => ({ ...leg, position })));

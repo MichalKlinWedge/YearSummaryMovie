@@ -4,22 +4,30 @@ import { type TravelMode, TRAVEL_LABEL, TRAVEL_MODES } from '@film/core';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-import { addNote, editLeg, editStop, mergeTrip } from '@/actions/year';
+import { addNote, editLeg, editStop, mergeTrip, moveStop } from '@/actions/year';
 
-import { Act, ActionForm, useAct } from './ui';
+import { Act, ActionForm, CityField, useAct } from './ui';
 
-export function Stops({ tripId, stops }: { tripId: string; stops: { id: string; name: string; when: string }[] }) {
+export function Stops({ tripId, stops }: { tripId: string; stops: { id: string; name: string; when: string; at: string }[] }) {
   const [pending, act] = useAct();
+  // Miejsce w kluczu: po zapisaniu nowego formularz sam się zamyka.
+  const [moving, setMoving] = useState('');
   return (
     <ol className="space-y-2">
       {stops.map((stop, i) => (
-        <li key={stop.id} className="flex items-center gap-1.5">
-          <span className="w-5 text-right text-sm text-soft tabular-nums">{i + 1}</span>
-          <input key={stop.name} className="field" aria-label={`Postój ${i + 1}`} defaultValue={stop.name} disabled={pending} onBlur={(event) => event.target.value.trim() !== stop.name && act(() => editStop(tripId, stop.id, { name: event.target.value }))} />
-          <span className="hidden w-32 shrink-0 text-xs text-soft sm:block">{stop.when}</span>
-          <button type="button" className="btn btn-icon" aria-label="Wyżej" disabled={pending || i === 0} onClick={() => act(() => editStop(tripId, stop.id, { move: -1 }))}>↑</button>
-          <button type="button" className="btn btn-icon" aria-label="Niżej" disabled={pending || i === stops.length - 1} onClick={() => act(() => editStop(tripId, stop.id, { move: 1 }))}>↓</button>
-          <button type="button" className="btn btn-icon" aria-label={`Usuń ${stop.name}`} disabled={pending} onClick={() => act(() => editStop(tripId, stop.id, { remove: true }))}>×</button>
+        <li key={stop.id}>
+          <div className="flex items-center gap-1.5">
+            <span className="w-5 text-right text-sm text-soft tabular-nums">{i + 1}</span>
+            <input key={stop.name} className="field" aria-label={`Postój ${i + 1}`} defaultValue={stop.name} disabled={pending} onBlur={(event) => event.target.value.trim() !== stop.name && act(() => editStop(tripId, stop.id, { name: event.target.value }))} />
+            <span className="hidden w-32 shrink-0 text-xs text-soft sm:block">{stop.when}</span>
+            <button type="button" className="btn btn-icon" aria-label="Wyżej" disabled={pending || i === 0} onClick={() => act(() => editStop(tripId, stop.id, { move: -1 }))}>↑</button>
+            <button type="button" className="btn btn-icon" aria-label="Niżej" disabled={pending || i === stops.length - 1} onClick={() => act(() => editStop(tripId, stop.id, { move: 1 }))}>↓</button>
+            <button type="button" className="btn btn-icon" aria-label={`Usuń ${stop.name}`} disabled={pending} onClick={() => act(() => editStop(tripId, stop.id, { remove: true }))}>×</button>
+          </div>
+          <div className="mt-1.5 ml-6.5">
+            <button type="button" className="text-sm underline" aria-expanded={moving === stop.id + stop.at} onClick={() => setMoving(moving === stop.id + stop.at ? '' : stop.id + stop.at)}>{moving === stop.id + stop.at ? 'Anuluj zmianę miejsca' : 'Zmień miejsce'}</button>
+            {moving === stop.id + stop.at ? <ActionForm action={moveStop.bind(null, tripId, stop.id)} submit="Zapisz miejsce" quiet className="mt-2 space-y-3"><CityField label={`Nowe miejsce zamiast: ${stop.name}`} /></ActionForm> : null}
+          </div>
         </li>
       ))}
     </ol>

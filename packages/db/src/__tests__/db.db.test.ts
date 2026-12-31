@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { activity, addMedia, claim, connect, type Db, enqueue, fail, FatalError, films, finish, homes, jobs, legs, loadFacts, loadFilm, loadYear, media, moveLegDates, newId, notes, openDb, projects, refreshFacts, saveTemp, scenes, stops, trips, users } from '../index.ts';
+import { activity, addMedia, claim, connect, type Db, enqueue, fail, FatalError, films, finish, homes, jobs, legs, loadFacts, loadFilm, loadYear, media, moveLegDates, newId, notes, openDb, projects, rebuildLegs, refreshFacts, saveTemp, scenes, stops, trips, users } from '../index.ts';
 
 let db: Db;
 const [userId, projectId] = [newId(), newId()];
@@ -80,6 +80,38 @@ describe('daty przejazdów', () => {
     await db.update(legs).set({ date: '2024-04-18' }).where(eq(legs.fromStopId, b));
     await moveLegDates(db, tripId, { start: '2024-04-17', end: '2024-04-19' }, { start: '2024-04-16', end: '2024-04-20' });
     expect(await dates()).toEqual(['2024-04-16', '2024-03-18', '2024-04-18', '2024-03-18']);
+    await db.delete(projects).where(eq(projects.id, id));
+  });
+});
+
+describe('przejazdy po zmianie miejsca', () => {
+  it('nowy postój dostaje wybrany transport, przeniesiony zachowuje go z nowymi kilometrami', async () => {
+    const [id, tripId, a, b] = [newId(), newId(), newId(), newId()];
+    await db.insert(projects).values({ id, userId, year: 2023, title: 'Miejsca', settings: {} });
+    await db.insert(trips).values({ id: tripId, projectId: id, title: 'Biegówki', start: '2023-01-02', end: '2023-01-04', state: 'confirmed', source: 'user' });
+    const rides = async () => (await db.select({ from: legs.fromStopId, to: legs.toStopId, mode: legs.mode, km: legs.km }).from(legs).where(eq(legs.tripId, tripId)).orderBy(legs.position));
+
+    await db.insert(stops).values({ id: a, tripId, position: 0, name: 'Międzygórze', country: 'PL', lat: 50.23, lng: 16.77 });
+    await rebuildLegs(db, tripId, { stopId: a, mode: 'train' });
+    const near = await rides();
+    expect(near.map(({ from, to, mode }) => [from, to, mode])).toEqual([[null, a, 'train'], [a, null, 'train']]);
+
+    // Kilometry wpisane z ręki dotyczyły starego miejsca.
+    await db.update(legs).set({ km: 999 }).where(eq(legs.toStopId, a));
+    await rebuildLegs(db, tripId);
+    expect((await rides())[0]!.km).toBe(999);
+    await db.update(stops).set({ name: 'Zakopane', lat: 49.3, lng: 19.95 }).where(eq(stops.id, a));
+    await rebuildLegs(db, tripId, { stopId: a });
+    const far = await rides();
+    expect(far.map((leg) => leg.mode)).toEqual(['train', 'train']);
+    expect(far[0]!.km).toBe(far[1]!.km);
+    expect(far[0]!.km).toBeGreaterThan(near[0]!.km);
+    expect(far[0]!.km).toBeLessThan(999);
+
+    // Kolejny postój nie rusza dojazdu do pierwszego.
+    await db.insert(stops).values({ id: b, tripId, position: 1, name: 'Kraków', country: 'PL', lat: 50.06, lng: 19.94 });
+    await rebuildLegs(db, tripId, { stopId: b, mode: 'bus' });
+    expect((await rides()).map((leg) => leg.mode)).toEqual(['train', 'bus', 'bus']);
     await db.delete(projects).where(eq(projects.id, id));
   });
 });

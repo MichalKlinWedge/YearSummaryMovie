@@ -1,7 +1,7 @@
 'use server';
 
 import { type TravelMode, TRAVEL_MODES, TRIP_KINDS } from '@film/core';
-import { type Db, dataFile, enqueue, facts, films, jobs, legs, media, newId, notes, people, projects, rebuildLegs, stops, tripPeople, trips } from '@film/db';
+import { type Db, dataFile, enqueue, facts, films, jobs, legs, media, moveLegDates, newId, notes, people, projects, rebuildLegs, stops, tripPeople, trips } from '@film/db';
 import { and, asc, eq, inArray, max } from 'drizzle-orm';
 import { rm } from 'node:fs/promises';
 import { redirect } from 'next/navigation';
@@ -91,10 +91,13 @@ const TripForm = z.object({ title: z.string().min(1, 'Podaj nazwę wyjazdu.').ma
 /** Zmiana wyjazdu przez użytkownika to też jego potwierdzenie. */
 export async function saveTrip(tripId: string, _: Result, form: FormData): Promise<Result> {
   return act(async () => {
-    const { db, project } = await ownTrip(tripId);
+    const { db, project, trip } = await ownTrip(tripId);
     const change = TripForm.parse({ title: text(form, 'title'), start: text(form, 'start'), end: text(form, 'end'), kind: text(form, 'kind'), rating: text(form, 'rating') || null, weight: text(form, 'weight') || null });
     if (change.end < change.start) throw new Said('Koniec jest przed początkiem.');
-    await db.update(trips).set({ ...change, state: 'confirmed' }).where(eq(trips.id, tripId));
+    await db.transaction(async (tx) => {
+      await tx.update(trips).set({ ...change, state: 'confirmed' }).where(eq(trips.id, tripId));
+      await moveLegDates(tx as unknown as Db, tripId, trip, change);
+    });
     await recount(db, project.id);
     return { done: 'Zapisane.' };
   });

@@ -43,15 +43,20 @@ async function sha256(file: string): Promise<string> {
   return hash.digest('hex');
 }
 
-/** Przenosi plik do projektu. Ten sam plik drugi raz nie wchodzi (`null`). */
-export async function addMedia(db: Db, projectId: string, file: string, name: string, extra: Sidecar & { tripId?: string; caption?: string; tz?: string } = {}): Promise<string | null> {
+/** `known`: ten sam plik już jest w projekcie; `moved`: był przy innym wyjeździe i przeszedł do wskazanego. */
+export type Added = { id: string; was: 'new' | 'known' | 'moved' };
+
+/** Przenosi plik do projektu. Ten sam plik drugi raz nie wchodzi, ale z `move` przechodzi do wyjazdu `tripId`. */
+export async function addMedia(db: Db, projectId: string, file: string, name: string, extra: Sidecar & { tripId?: string; caption?: string; tz?: string; move?: boolean } = {}): Promise<Added> {
   const kind = fileKind(name);
   if (kind !== 'photo' && kind !== 'video') throw new Error(`Nieobsługiwany plik: ${name}`);
   const sha = await sha256(file);
-  const [known] = await db.select({ id: media.id }).from(media).where(and(eq(media.projectId, projectId), eq(media.sha256, sha)));
+  const [known] = await db.select({ id: media.id, tripId: media.tripId }).from(media).where(and(eq(media.projectId, projectId), eq(media.sha256, sha)));
   if (known) {
     await rm(file, { force: true });
-    return null;
+    if (!extra.move || !extra.tripId || known.tripId === extra.tripId) return { id: known.id, was: 'known' };
+    await db.update(media).set({ tripId: extra.tripId, guessed: false }).where(eq(media.id, known.id));
+    return { id: known.id, was: 'moved' };
   }
   const id = newId();
   const dir = `media/${projectId}/${id}`;
@@ -64,7 +69,7 @@ export async function addMedia(db: Db, projectId: string, file: string, name: st
   });
   await db.insert(media).values({ id, projectId, tripId: extra.tripId ?? null, type: kind, name: path.basename(name).slice(0, 255), dir, original, sha256: sha, takenAt: extra.at ? new Date(extra.at) : null, lat: extra.lat ?? null, lng: extra.lng ?? null, tz: extra.tz ?? null, caption: extra.caption?.slice(0, 255) ?? null });
   await enqueue(db, projectId, 'media', { mediaId: id });
-  return id;
+  return { id, was: 'new' };
 }
 
 /** ZIP zostaje w `uploads/`, a rozpakuje go worker. */

@@ -1,4 +1,4 @@
-import { addArchive, addGpx, addMedia, dataFile, enqueue, fileKind, newId, readSidecar, tempFile } from '@film/db';
+import { addArchive, addGpx, addMedia, dataFile, detectWhenReady, enqueue, fileKind, newId, readSidecar, tempFile } from '@film/db';
 import { and, eq } from 'drizzle-orm';
 import { createWriteStream } from 'node:fs';
 import { open, readFile, rename, rm, stat } from 'node:fs/promises';
@@ -26,8 +26,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   try {
     await pipeline(Readable.fromWeb(request.body as never), createWriteStream(file));
     if (kind === 'photo' || kind === 'video') {
-      const id = await addMedia(db, project.id, file, name, { ...(readSidecar(header('x-sidecar')) ?? {}), ...(trip ? { tripId: trip.id } : {}) });
-      return Response.json(id ? { ok: 'Dodane' } : { ok: 'Już jest' });
+      const { was } = await addMedia(db, project.id, file, name, { ...(readSidecar(header('x-sidecar')) ?? {}), ...(trip ? { tripId: trip.id, move: true } : {}) });
+      if (was === 'moved') await detectWhenReady(db, project.id);
+      return Response.json({ ok: was === 'new' ? 'Dodane' : was === 'moved' ? 'Przeniesione' : 'Już jest', was });
     }
     if (kind === 'zip') {
       const head = await open(file).then(async (handle) => handle.read(Buffer.alloc(2), 0, 2, 0).finally(() => handle.close()));

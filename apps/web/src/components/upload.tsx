@@ -48,6 +48,7 @@ export function Upload({ projectId, tripId, compact = false }: { projectId: stri
     if (wanted.length === 0) return say('Nie ma tu zdjęć, klipów, GPX ani ZIP.', true);
     setProblems([]);
     let done = 0;
+    const count = { new: 0, moved: 0, known: 0 };
     setState({ done, all: wanted.length });
     const queue = [...wanted];
     await Promise.all(Array.from({ length: 3 }, async () => {
@@ -55,8 +56,9 @@ export function Upload({ projectId, tripId, compact = false }: { projectId: stri
         const name = file.name;
         try {
           const response = await fetch(`/api/rok/${projectId}/pliki`, { method: 'POST', body: file, headers: { 'x-file-name': encodeURIComponent(name), ...(tripId ? { 'x-trip': tripId } : {}), ...(sidecars.has(name) ? { 'x-sidecar': encodeURIComponent(sidecars.get(name)!) } : {}) } });
-          const answer = (await response.json()) as { error?: string };
+          const answer = (await response.json()) as { error?: string; was?: keyof typeof count };
           if (answer.error) setProblems((all) => [...all, `${name}: ${answer.error}`]);
+          else count[answer.was ?? 'new'] += 1;
         } catch {
           setProblems((all) => [...all, `${name}: połączenie przerwane`]);
         }
@@ -65,7 +67,12 @@ export function Upload({ projectId, tripId, compact = false }: { projectId: stri
       }
     }));
     setState(null);
-    say(`Wgrane pliki: ${done}. Opracowanie trwa w tle.`);
+    const report = [
+      count.new ? `Wgrane pliki: ${count.new}. Opracowanie trwa w tle.` : '',
+      count.moved ? `Przeniesione z innego wyjazdu: ${count.moved}.` : '',
+      count.known ? `Już były ${tripId ? 'w tym wyjeździe' : 'w projekcie'}: ${count.known}.` : '',
+    ].filter(Boolean).join(' ');
+    if (report) say(report);
     router.refresh();
   }
 

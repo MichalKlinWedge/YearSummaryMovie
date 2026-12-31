@@ -10,6 +10,17 @@ export async function homeFor(db: Db, userId: string, date: string): Promise<{ n
   return homeOn(rows.map((home) => ({ name: home.name, lat: home.shownLat, lng: home.shownLng, from: home.from, to: home.to })), date);
 }
 
+/** Po zmianie dat wyjazdu: dojazd idzie na nowy początek, powrót na nowy koniec. Data podana inaczej zostaje, o ile mieści się w wyjeździe. */
+export async function moveLegDates(db: Db, tripId: string, old: { start: string; end: string }, now: { start: string; end: string }): Promise<void> {
+  const rides = await db.select({ id: legs.id, date: legs.date, from: legs.fromStopId, to: legs.toStopId }).from(legs).where(and(eq(legs.tripId, tripId), eq(legs.track, false)));
+  for (const leg of rides) {
+    if (leg.from !== null && leg.to !== null) continue;
+    const [before, after] = leg.from === null ? [old.start, now.start] : [old.end, now.end];
+    if (leg.date !== null && leg.date !== before && leg.date >= now.start && leg.date <= now.end) continue;
+    if (leg.date !== after) await db.update(legs).set({ date: after }).where(eq(legs.id, leg.id));
+  }
+}
+
 /** Przejazdy dom → postoje → dom na nowo; środek transportu zostaje tam, gdzie para miejsc się nie zmieniła. */
 export async function rebuildLegs(db: Db, tripId: string): Promise<void> {
   const [trip] = await db.select({ start: trips.start, end: trips.end, userId: projects.userId }).from(trips).innerJoin(projects, eq(projects.id, trips.projectId)).where(eq(trips.id, tripId));

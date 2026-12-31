@@ -1,8 +1,11 @@
 import { sample } from '@film/core/fixture';
 import { eq } from 'drizzle-orm';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { activity, claim, connect, type Db, enqueue, fail, FatalError, films, finish, homes, jobs, legs, loadFacts, loadFilm, loadYear, media, newId, notes, openDb, projects, refreshFacts, scenes, stops, trips, users } from '../index.ts';
+import { activity, addMedia, claim, connect, type Db, enqueue, fail, FatalError, films, finish, homes, jobs, legs, loadFacts, loadFilm, loadYear, media, moveLegDates, newId, notes, openDb, projects, refreshFacts, saveTemp, scenes, stops, trips, users } from '../index.ts';
 
 let db: Db;
 const [userId, projectId] = [newId(), newId()];
@@ -48,6 +51,55 @@ describe('dane roku', () => {
     expect(film.missingVoice).toHaveLength(1);
     expect(film.dropped).toHaveLength(1);
     expect(film.props.scenes[1]!.view).toMatchObject({ from: { code: 'WRO' }, to: { code: 'RAK' }, pass: true });
+  });
+});
+
+describe('daty przejazdów', () => {
+  it('dojazd i powrót idą za datami wyjazdu, reszta zostaje', async () => {
+    const [id, tripId, a, b] = [newId(), newId(), newId(), newId()];
+    await db.insert(projects).values({ id, userId, year: 2024, title: 'Daty', settings: {} });
+    await db.insert(trips).values({ id: tripId, projectId: id, title: 'Karkonosze', start: '2024-03-17', end: '2024-03-19', state: 'confirmed', source: 'user' });
+    await db.insert(stops).values([a, b].map((stop, position) => ({ id: stop, tripId, position, name: stop.slice(-4), lat: 50 + position, lng: 15 })));
+    const leg = { tripId, mode: 'car' as const, km: 100 };
+    await db.insert(legs).values([{ ...leg, position: 0, toStopId: a, date: '2024-03-17' }, { ...leg, position: 1, fromStopId: a, toStopId: b, date: '2024-03-18' }, { ...leg, position: 2, fromStopId: b, date: '2024-03-19' }, { ...leg, position: 3, track: true, mode: 'walk', date: '2024-03-18' }]);
+    const dates = async () => (await db.select({ date: legs.date }).from(legs).where(eq(legs.tripId, tripId)).orderBy(legs.position)).map((each) => each.date);
+
+    await moveLegDates(db, tripId, { start: '2024-03-17', end: '2024-03-19' }, { start: '2024-04-17', end: '2024-04-19' });
+    expect(await dates()).toEqual(['2024-04-17', '2024-03-18', '2024-04-19', '2024-03-18']);
+    // Powrót z własną datą w środku wyjazdu nie zmienia się przy wydłużeniu.
+    await db.update(legs).set({ date: '2024-04-18' }).where(eq(legs.fromStopId, b));
+    await moveLegDates(db, tripId, { start: '2024-04-17', end: '2024-04-19' }, { start: '2024-04-16', end: '2024-04-20' });
+    expect(await dates()).toEqual(['2024-04-16', '2024-03-18', '2024-04-18', '2024-03-18']);
+    await db.delete(projects).where(eq(projects.id, id));
+  });
+});
+
+describe('wgrywanie', () => {
+  it('ten sam plik nie dubluje się, a wskazany wyjazd go przejmuje', async () => {
+    const [dir, before] = [await mkdtemp(path.join(tmpdir(), 'film-media-')), process.env.DATA_DIR];
+    process.env.DATA_DIR = dir;
+    const [id, first, second] = [newId(), newId(), newId()];
+    try {
+      await db.insert(projects).values({ id, userId, year: 2025, title: 'Wgrywanie', settings: {} });
+      await db.insert(trips).values([first, second].map((trip) => ({ id: trip, projectId: id, title: trip, start: '2025-04-17', end: '2025-04-19', state: 'confirmed' as const, source: 'user' as const })));
+      const add = async (extra: Parameters<typeof addMedia>[4]) => addMedia(db, id, await saveTemp(new Uint8Array([1, 2, 3])), 'a.jpg', extra);
+      const at = async () => (await db.select({ id: media.id, tripId: media.tripId }).from(media).where(eq(media.projectId, id)));
+
+      const added = await add({ tripId: first, move: true });
+      expect(added.was).toBe('new');
+      // Import i ZIP nie cofają ręcznego przypisania.
+      expect((await add({ tripId: second })).was).toBe('known');
+      expect((await add({})).was).toBe('known');
+      expect((await add({ tripId: first, move: true })).was).toBe('known');
+      expect(await at()).toEqual([{ id: added.id, tripId: first }]);
+      expect(await add({ tripId: second, move: true })).toEqual({ id: added.id, was: 'moved' });
+      expect(await at()).toEqual([{ id: added.id, tripId: second }]);
+    } finally {
+      await db.delete(projects).where(eq(projects.id, id));
+      if (before === undefined) delete process.env.DATA_DIR;
+      else process.env.DATA_DIR = before;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

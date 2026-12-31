@@ -1,7 +1,7 @@
-import { checkNarration, type ConceptPick, CONCEPT_LABEL, conceptPicks, CONCEPTS, countryName, type Fact, sceneFacts, SCENE_LABEL, type StoryScene, type TextIssue, type Tone, TONE_LABEL, tripCountries, tripDays, TRIP_KIND_LABEL, type YearData, yearStats } from '@film/core';
+import { checkNarration, type ConceptPick, CONCEPT_LABEL, conceptPicks, CONCEPTS, countryName, type Fact, plainNarration, sceneFacts, SCENE_LABEL, type StoryScene, type TextIssue, type Tone, TONE_LABEL, tripCountries, tripDays, TRIP_KIND_LABEL, type YearData, yearStats } from '@film/core';
 import { z } from 'zod';
 
-import { type AiConfig, askJson, type Picture } from './gemini.ts';
+import { type AiConfig, AiError, askJson, type Picture } from './gemini.ts';
 
 /** Zadania AI: ocena zdjęć, wybór koncepcji, teksty lektora i podpisy do shorta. */
 
@@ -47,9 +47,11 @@ const TONE: Record<Tone, string> = {
   reporterski: 'Ton reporterski: konkretnie, dynamicznie, krótkie zdania.',
 };
 
+const SILENT: ReadonlySet<string> = new Set(['chapter', 'months', 'mosaic', 'beat']);
+
 /**
  * Teksty lektora dla niezatwierdzonych scen. Każda scena dostaje tylko swoje fakty; kod sprawdza liczby i nazwy,
- * a sceny z błędem idą raz do poprawki. Co dalej się nie zgadza, wraca z listą problemów do edytora.
+ * a sceny z uwagami i puste idą raz do poprawki. Pusta mimo to dostaje proste zdanie z faktów. Co dalej się nie zgadza, wraca z listą problemów do edytora.
  */
 export async function writeScript(config: AiConfig, input: ScriptInput): Promise<ScriptText[]> {
   const factsOf = new Map(input.scenes.map((scene) => [scene.key, sceneFacts(scene, input.facts)]));
@@ -58,7 +60,7 @@ export async function writeScript(config: AiConfig, input: ScriptInput): Promise
     key: scene.key, rodzaj: SCENE_LABEL[scene.type], poprzednia: i > 0 ? SCENE_LABEL[input.scenes[i - 1]!.type] : null,
     ...(scene.tripId ? { wyjazd: input.data.trips.find((trip) => trip.id === scene.tripId)?.title } : {}), ...(scene.params.heading ? { naglowek: scene.params.heading } : {}), ...(scene.params.rank ? { miejsceWRankingu: scene.params.rank } : {}),
     // Napis i lektor czytają ok. 15 znaków na sekundę; reszta czasu to oddech.
-    maksZnakow: scene.type === 'chapter' || scene.type === 'months' || scene.type === 'mosaic' || scene.type === 'beat' ? 0 : Math.round((scene.ms / 1000) * 12),
+    maksZnakow: SILENT.has(scene.type) ? 0 : Math.round((scene.ms / 1000) * 12),
     ...(scene.locked ? { gotowyTekst: scene.text } : {}),
     fakty: (factsOf.get(scene.key) ?? []).map((fact) => ({ id: fact.id, tekst: fact.text })),
   }));
@@ -69,8 +71,11 @@ export async function writeScript(config: AiConfig, input: ScriptInput): Promise
     '- pisz wyłącznie z faktów danej sceny; czego w nich nie ma, tego nie dopowiadaj: żadnych wymyślonych zdarzeń, pogody, potraw ani emocji innych osób;',
     '- każda liczba w tekście musi być w faktach tej sceny, zapisana cyframi i niezaokrąglona;',
     '- factIds: identyfikatory wszystkich faktów, z których korzystasz w scenie;',
-    '- nie przekraczaj maksZnakow; 0 znaczy scenę bez lektora (text pusty); przy kilku scenach zdjęć z tego samego wyjazdu nie powtarzaj się, zostaw pusty tekst, gdy brakuje faktów;',
+    '- nie przekraczaj maksZnakow; 0 znaczy scenę bez lektora (text pusty); pusty może być też tekst sceny zdjęć, gdy brakuje faktów, a przy kilku takich scenach z jednego wyjazdu nie powtarzaj się; każda inna scena musi mieć tekst;',
     '- tekst jest czytany na głos: pełne zdania, bez wypunktowań, nawiasów, emoji i skrótów (pisz „kilometrów”, nie „km”);',
+    '- to ma być opowieść, nie raport: daty i kilometry widać na planszach, więc rok podaj raz w całym filmie, a liczby tylko tam, gdzie coś mówią (najdalej, najdłużej, łącznie);',
+    '- jeśli scena ma fakt z notatki, oprzyj tekst na nim: to wspomnienie, dla którego powstaje film;',
+    '- wykorzystaj 60–100% maksZnakow, łącz sceny przejściami („potem”, „latem”, „na koniec roku”, zgodnie z datami) i nie zaczynaj kolejnych scen tak samo;',
     '- scena „O miejscu”: 2–3 zdania pewnej, ogólnej wiedzy o tym miejscu, bez liczb i dat; to jedyny wyjątek od zasady faktów;',
     '- gotowyTekst to kontekst: nawiązuj do niego, ale nie zwracaj tych scen.',
   ].join('\n');
@@ -85,15 +90,25 @@ export async function writeScript(config: AiConfig, input: ScriptInput): Promise
   });
 
   const texts = collect(await askJson(config, Script, system, `${rules}\n<sceny>${JSON.stringify(placed)}</sceny>`));
-  const wrong = texts.filter((each) => each.issues.some((issue) => issue.level === 'error'));
+  const sceneOf = new Map(open.map((scene) => [scene.key, scene]));
+  const empty = (each: ScriptText) => each.text === '' && !SILENT.has(sceneOf.get(each.key)!.type) && sceneOf.get(each.key)!.type !== 'photos';
+  const wrong = texts.filter((each) => each.issues.length > 0 || empty(each));
   if (wrong.length === 0) return texts;
   const fixed = await askJson(config, Script, system, [
     rules, 'Popraw tylko poniższe sceny: usuń albo zmień to, co wskazują uwagi. Zwróć tylko te sceny.',
-    `<uwagi>${JSON.stringify(wrong.map((each) => ({ key: each.key, tekst: each.text, uwagi: each.issues.map((issue) => issue.text) })))}</uwagi>`,
+    `<uwagi>${JSON.stringify(wrong.map((each) => ({ key: each.key, tekst: each.text, uwagi: empty(each) ? ['Ta scena musi mieć tekst.'] : each.issues.map((issue) => issue.text) })))}</uwagi>`,
     `<sceny>${JSON.stringify(placed.filter((scene) => wrong.some((each) => each.key === scene.key)))}</sceny>`,
-  ].join('\n'));
+  ].join('\n')).catch((error: unknown) => {
+    // Bez poprawki zostają pierwsze teksty; uwagi pokaże edytor.
+    if (error instanceof AiError) return { scenes: [] };
+    throw error;
+  });
   const second = new Map(collect(fixed).map((each) => [each.key, each]));
-  return texts.map((each) => (wrong.includes(each) && second.get(each.key)?.text ? second.get(each.key)! : each));
+  return texts.map((each) => {
+    const better = second.get(each.key);
+    const best = wrong.includes(each) && better?.text && (empty(each) || better.issues.length <= each.issues.length) ? better : each;
+    return empty(best) ? { ...best, text: plainNarration(sceneOf.get(best.key)!, input.data) } : best;
+  });
 }
 
 const Captions = z.object({ hook: z.string().max(40), end: z.string().max(40), trips: z.array(z.object({ id: z.string(), caption: z.string().max(30) })) });

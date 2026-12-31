@@ -18,21 +18,23 @@ const WORDS: [RegExp, number][] = [
   [/^(dwadzieścia|dwudziestu)$/, 20], [/^(trzydzieści|trzydziestu)$/, 30], [/^(sto|stu)$/, 100], [/^(tysiąc|tysiące|tysięcy)$/, 1000],
 ];
 
+const wordsIn = (text: string) => text.match(/[\p{L}-]+/gu) ?? [];
+const spelledValue = (word: string) => WORDS.find(([pattern]) => pattern.test(word.toLocaleLowerCase('pl')))?.[1];
+
 const stem = (word: string) => word.toLocaleLowerCase('pl').slice(0, Math.max(3, Math.min(5, word.length - 2)));
 /** Na początku zdania wielka litera nic nie znaczy, a te słowa bywają wielkie z grzeczności albo ze zwyczaju. */
 const COMMON = new Set(['ziemi', 'ziem', 'wy', 'was', 'wam', 'pola', 'euro']);
 
 export function checkNarration(text: string, facts: readonly Pick<Fact, 'text' | 'value'>[], extra: readonly string[] = []): TextIssue[] {
   const source = [...facts.map((fact) => fact.text), ...extra].join(' ');
-  const known = new Set([...numbersIn(source), ...facts.flatMap((fact) => (fact.value === undefined ? [] : [fact.value]))]);
+  const known = new Set([...numbersIn(source), ...wordsIn(source).flatMap((word) => spelledValue(word) ?? []), ...facts.flatMap((fact) => (fact.value === undefined ? [] : [fact.value]))]);
   const issues: TextIssue[] = [];
   for (const value of new Set(numbersIn(text))) if (!known.has(value)) issues.push({ level: 'error', text: `Liczby ${String(value).replace('.', ',')} nie ma w faktach tej sceny.` });
-  const words = text.match(/[\p{L}-]+/gu) ?? [];
-  for (const word of new Set(words)) {
-    const spelled = WORDS.find(([pattern]) => pattern.test(word.toLocaleLowerCase('pl')));
-    if (spelled && !known.has(spelled[1])) issues.push({ level: 'warning', text: `Sprawdź liczbę „${word}”: nie ma jej w faktach.` });
+  for (const word of new Set(wordsIn(text))) {
+    const value = spelledValue(word);
+    if (value !== undefined && !known.has(value)) issues.push({ level: 'warning', text: `Sprawdź liczbę „${word}”: nie ma jej w faktach.` });
   }
-  const stems = new Set((source.match(/[\p{L}-]+/gu) ?? []).map(stem));
+  const stems = new Set(wordsIn(source).map(stem));
   for (const match of text.matchAll(/(?<=[\p{Ll}\d,;] )\p{Lu}[\p{L}-]{2,}/gu)) {
     const word = match[0];
     if (!stems.has(stem(word)) && ![...stems].some((each) => each.length >= 4 && word.toLocaleLowerCase('pl').startsWith(each.slice(0, 4))) && !COMMON.has(word.toLocaleLowerCase('pl'))) issues.push({ level: 'warning', text: `Nazwy „${word}” nie ma w faktach.` });

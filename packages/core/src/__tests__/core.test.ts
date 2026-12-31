@@ -73,6 +73,7 @@ describe('kontrola lektora', () => {
   const facts = [{ text: 'Dojazd: Wrocław – Marrakesz, samolotem, 2 824 km.', value: 2824 }, { text: 'Maroko: 28 kwietnia – 6 maja 2026, 9 dni.', value: 9 }];
   it('czyta liczby po polsku', () => expect(numbersIn('2 824 km, 12,4 i 2026')).toEqual([2824, 12.4, 2026]));
   it('przepuszcza tekst z faktów', () => expect(checkNarration('Polecieliśmy z Wrocławia do Marrakeszu, 2824 kilometry w jedną stronę. Spędziliśmy tam 9 dni.', facts)).toEqual([]));
+  it('zna liczby zapisane w notatkach słowami', () => expect(checkNarration('Chłopiec odprowadził nas za dwie mandarynki.', [{ text: 'Pomoc kosztowała dwie mandarynki.' }])).toEqual([]));
   it('łapie zmyśloną liczbę i nazwę', () => {
     const issues = checkNarration('Pojechaliśmy do Agadiru, 300 kilometrów, na trzy dni.', facts);
     expect(issues.filter((issue) => issue.level === 'error')).toHaveLength(1);

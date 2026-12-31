@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { alongArc, arcLine, beatView, checkNarration, computedFacts, CONCEPTS, conceptPicks, dateRange, detectTrips, distanceKm, FILM_LENGTHS, nearestAirport, numbersIn, pickPhotos, plainNarration, plural, readGpx, sceneFacts, sceneMs, sceneView, type Shot, sliceLine, storyboard, subtitleLines, yearAwards, yearStats } from '../index.ts';
+import { alongArc, arcLine, beatView, checkNarration, computedFacts, CONCEPTS, conceptPicks, dateRange, detectTrips, distanceKm, FILM_LENGTHS, nearestAirport, numbersIn, pickPhotos, plainNarration, plural, readGpx, readPoint, sceneFacts, sceneMs, sceneView, type Shot, sliceLine, storyboard, subtitleLines, yearAwards, yearStats } from '../index.ts';
 import { sample } from './fixture.ts';
 
 const home = { name: 'Wrocław', lat: 51.11, lng: 17.03 };
@@ -18,6 +18,14 @@ describe('geometria', () => {
     const { at, next } = sliceLine([[0, 0], [10, 0]], 1);
     expect(at).toEqual([10, 0]);
     expect(next[0]).toBeGreaterThan(10);
+  });
+  it('czyta współrzędne wklejone z mapy', () => {
+    for (const text of ['51.1079, 17.0385', '51.1079,17.0385', '(51.1079, 17.0385)', '51,1079 17,0385', '51,1079, 17,0385', '51.1079° N, 17.0385° E', '17.0385E 51.1079N']) expect(readPoint(text), text).toEqual({ lat: 51.1079, lng: 17.0385 });
+    const south = readPoint(`33°51'24.5"S 151°12'55.1"W`)!;
+    expect(south.lat).toBeCloseTo(-33.85681, 4);
+    expect(south.lng).toBeCloseTo(-151.21531, 4);
+    expect(readPoint('-33.8568, -151.2153')).toEqual({ lat: -33.8568, lng: -151.2153 });
+    for (const text of ['', 'Wrocław', '51.1079', '51,107', '91.5, 17.0', '51.1, 181.5', '51.1N 17.0N']) expect(readPoint(text), text).toBeNull();
   });
   it('znajduje lotnisko', () => expect(nearestAirport(home)?.code).toBe('WRO'));
 });

@@ -5,7 +5,7 @@ import { and, count, eq } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 
-import { act, Day, type Result, Said, text } from '@/lib/action';
+import { act, Day, placeFrom, type Result, Said, text } from '@/lib/action';
 import { checkPassword, endSession, hashPassword, requireUser, startSession } from '@/lib/server';
 
 const Email = z.email('Podaj poprawny adres e-mail.').max(190).transform((value) => value.toLowerCase());
@@ -74,15 +74,18 @@ export async function addUser(_: Result, form: FormData): Promise<Result> {
 }
 
 const Home = z.object({ name: z.string().min(1, 'Wybierz miejscowość z listy.').max(120), lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180), from: Day.nullable(), to: Day.nullable() });
-/** Dokładny punkt służy tylko wykrywaniu; w filmie i dla AI jest środek miejscowości. */
+/** Dokładny punkt służy tylko wykrywaniu; w filmie i dla AI jest środek miejscowości, a przy wpisanych współrzędnych punkt zaokrąglony do ok. 1 km. */
 export async function addHome(_: Result, form: FormData): Promise<Result> {
   return act(async () => {
     const { db, user } = await requireUser();
-    if (!text(form, 'lat')) throw new Said('Wybierz miejscowość z listy.');
-    const home = Home.parse({ name: text(form, 'name'), lat: text(form, 'lat'), lng: text(form, 'lng'), from: text(form, 'from') || null, to: text(form, 'to') || null });
+    const place = placeFrom(form);
+    if (!place) throw new Said('Wybierz miejscowość z listy albo podaj współrzędne.');
+    const home = Home.parse({ name: place.name, lat: place.lat, lng: place.lng, from: text(form, 'from') || null, to: text(form, 'to') || null });
     if (home.from && home.to && home.from > home.to) throw new Said('Koniec jest przed początkiem.');
-    const city = cityNear(home, 15);
-    await db.insert(homes).values({ userId: user.id, ...home, country: city?.country ?? (text(form, 'country') || null), shownLat: city?.lat ?? home.lat, shownLng: city?.lng ?? home.lng });
+    const city = place.typed ? null : cityNear(home, 15);
+    const rough = (value: number) => Math.round(value * 100) / 100;
+    const shown = place.typed ? { lat: rough(home.lat), lng: rough(home.lng) } : (city ?? home);
+    await db.insert(homes).values({ userId: user.id, ...home, country: city?.country ?? place.country, shownLat: shown.lat, shownLng: shown.lng });
     return { done: 'Dom zapisany.' };
   });
 }

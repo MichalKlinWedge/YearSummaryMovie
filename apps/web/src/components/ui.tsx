@@ -71,24 +71,33 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 }
 
 type City = { name: string; country: string; lat: number; lng: number; label: string };
-/** Miejscowość z listy na serwerze (bez zewnętrznych usług). Do formularza idą `name`, `country`, `lat`, `lng`. */
+/** Miejscowość z listy na serwerze (bez zewnętrznych usług). Do formularza idą `name`, `country`, `lat`, `lng`; gdy miejscowości nie ma na liście, `name` i wpisane współrzędne `at`. */
 export function CityField({ label = 'Miejscowość', name = 'name', hint }: { label?: string; name?: string; hint?: string }) {
+  const [typed, setTyped] = useState(false);
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<City[]>([]);
   const [chosen, setChosen] = useState<City | null>(null);
   useEffect(() => {
-    if (chosen || query.trim().length < 2) return;
+    if (typed || chosen || query.trim().length < 2) return;
     const stop = new AbortController();
     const timer = setTimeout(() => void fetch(`/api/miasta?q=${encodeURIComponent(query)}`, { signal: stop.signal }).then((response) => response.json()).then(setFound).catch(() => undefined), 200);
     return () => {
       clearTimeout(timer);
       stop.abort();
     };
-  }, [query, chosen]);
+  }, [query, chosen, typed]);
   const open = !chosen && query.trim().length >= 2 && found.length > 0;
+  if (typed) return (
+    <div className="space-y-3">
+      <Field label={label}><input className="field" name={name} required maxLength={120} autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} /></Field>
+      <Field label="Współrzędne" hint="Szerokość i długość, np. skopiowane z Map Google (prawy przycisk myszy na mapie)."><input className="field" name="at" required autoComplete="off" placeholder="51.1079, 17.0385" /></Field>
+      <button type="button" className="text-sm underline" onClick={() => setTyped(false)}>Wróć do wyszukiwania</button>
+    </div>
+  );
   return (
     <div className="relative">
       <Field label={label} {...(hint ? { hint } : {})}><input className="field" autoComplete="off" value={chosen?.label ?? query} placeholder="Zacznij pisać nazwę" onChange={(event) => { setChosen(null); setQuery(event.target.value); }} /></Field>
+      {!chosen ? <button type="button" className="mt-2 text-sm underline" onClick={() => setTyped(true)}>Nie ma jej na liście? Podaj współrzędne</button> : null}
       {open ? (
         <ul className="card absolute z-20 mt-1 max-h-64 w-full overflow-auto py-1 shadow-lg">
           {found.map((city) => <li key={`${city.label}${city.lat}`}><button type="button" className="w-full px-3 py-2 text-left text-sm hover:bg-sand" onClick={() => setChosen(city)}>{city.label}</button></li>)}

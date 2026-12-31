@@ -17,6 +17,29 @@ export function distanceKm(a: Point, b: Point): number {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+const ANGLE = String.raw`(\d{1,3}(?:[.,]\d+)?)\s*°?\s*(?:(\d{1,2}(?:[.,]\d+)?)\s*['′’]\s*)?(?:(\d{1,2}(?:[.,]\d+)?)\s*(?:["″”]|'')\s*)?([NSEW])`;
+const SIDES = new RegExp(`^${ANGLE}[\\s,;]*${ANGLE}$`, 'i');
+const DECIMAL = /^(-?\d{1,2}[.,]\d+)°?(?:\s*[,;]\s*|\s+)(-?\d{1,3}[.,]\d+)°?$/;
+
+/** Współrzędne wklejone z mapy: `51.1079, 17.0385`, `51,1079 17,0385` albo `51°06'28.4"N 17°02'18.6"E`. */
+export function readPoint(text: string): Point | null {
+  const clean = text.trim().replace(/^\(|\)$/g, '').replaceAll('−', '-').trim();
+  const number = (value: string | undefined) => Number((value ?? '0').replace(',', '.'));
+  const inRange = (point: Point) => (Math.abs(point.lat) <= 90 && Math.abs(point.lng) <= 180 ? point : null);
+  const plain = DECIMAL.exec(clean);
+  if (plain) return inRange({ lat: number(plain[1]), lng: number(plain[2]) });
+  const sides = SIDES.exec(clean);
+  if (!sides) return null;
+  const angle = (at: number) => {
+    const side = sides[at + 3]!.toUpperCase();
+    return { side, value: (number(sides[at]) + number(sides[at + 1]) / 60 + number(sides[at + 2]) / 3600) * (side === 'S' || side === 'W' ? -1 : 1) };
+  };
+  const both = [angle(1), angle(5)];
+  const lat = both.find(({ side }) => side === 'N' || side === 'S');
+  const lng = both.find(({ side }) => side === 'E' || side === 'W');
+  return lat && lng ? inRange({ lat: lat.value, lng: lng.value }) : null;
+}
+
 /** Punkt na łuku wielkiego koła, `t` 0…1. */
 export function alongArc(a: Point, b: Point, t: number): Point {
   const d = distanceKm(a, b) / R;

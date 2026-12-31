@@ -7,7 +7,7 @@ import { rm } from 'node:fs/promises';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 
-import { act, Day, type Result, Said, text } from '@/lib/action';
+import { act, Day, placeFrom, type Result, Said, text } from '@/lib/action';
 import { ownMedia, ownProject, ownTrip, recount } from '@/lib/server';
 
 export async function saveSettings(projectId: string, _: Result, form: FormData): Promise<Result> {
@@ -76,9 +76,10 @@ export async function addTrip(projectId: string, _: Result, form: FormData): Pro
     const { db } = await ownProject(projectId);
     const [title, start, end] = [z.string().min(1, 'Podaj nazwę wyjazdu.').max(160).parse(text(form, 'title')), Day.parse(text(form, 'start')), Day.parse(text(form, 'end'))];
     if (end < start) throw new Said('Koniec jest przed początkiem.');
+    const place = placeFrom(form);
     const id = newId();
     await db.insert(trips).values({ id, projectId, title, start, end, state: 'confirmed', source: 'user' });
-    if (text(form, 'lat')) await db.insert(stops).values({ tripId: id, position: 0, name: text(form, 'name').slice(0, 160), country: text(form, 'country') || null, lat: Number(text(form, 'lat')), lng: Number(text(form, 'lng')) });
+    if (place) await db.insert(stops).values({ tripId: id, position: 0, name: place.name.slice(0, 160), country: place.country, lat: place.lat, lng: place.lng });
     await rebuildLegs(db, id);
     await enqueue(db, projectId, 'detect', {}, { once: true });
     await recount(db, projectId);
@@ -152,9 +153,10 @@ export async function splitTrip(tripId: string, _: Result, form: FormData): Prom
 export async function addStop(tripId: string, _: Result, form: FormData): Promise<Result> {
   return act(async () => {
     const { db, project } = await ownTrip(tripId);
-    if (!text(form, 'lat')) throw new Said('Wybierz miejscowość z listy.');
+    const place = placeFrom(form);
+    if (!place) throw new Said('Wybierz miejscowość z listy albo podaj współrzędne.');
     const [last] = await db.select({ at: max(stops.position) }).from(stops).where(eq(stops.tripId, tripId));
-    await db.insert(stops).values({ tripId, position: (last?.at ?? -1) + 1, name: text(form, 'name').slice(0, 160), country: text(form, 'country') || null, lat: Number(text(form, 'lat')), lng: Number(text(form, 'lng')) });
+    await db.insert(stops).values({ tripId, position: (last?.at ?? -1) + 1, name: place.name.slice(0, 160), country: place.country, lat: place.lat, lng: place.lng });
     await changedTrip(db, project.id, tripId);
   });
 }

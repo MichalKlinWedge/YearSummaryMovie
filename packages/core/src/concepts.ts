@@ -52,7 +52,47 @@ export function conceptPicks(data: YearData, count = 3): ConceptPick[] {
   return scores.sort((a, b) => b[1] - a[1]).slice(0, count).map(([id, , why]) => ({ id, title: titles[id], why, highlights: ranked.slice(0, 3).map((trip) => trip.id) }));
 }
 
-const SECONDS = { travel: 9, card: 5, track: 8, photo: 2.6 };
+const SECONDS = { travel: 9, card: 5, track: 8, about: 9 };
+
+type Layout = NonNullable<Draft['params']['layout']>;
+type Gallery = { photoIds: string[]; layout: Layout }[];
+/** Kolejne układy galerii i liczba zdjęć w każdym, od spokojnego tempa do najgęstszego. Ostatnia scena bierze do 2 zdjęć więcej, a kolaż mieści 9, polaroidy 8. */
+const PACES: readonly (readonly (readonly [Layout, number])[])[] = [
+  [['kenburns', 4], ['polaroids', 5], ['kenburns', 4], ['collage', 5]],
+  [['kenburns', 3], ['collage', 6], ['polaroids', 6]],
+  [['collage', 7], ['polaroids', 6]],
+];
+const DENSEST = PACES.length - 1;
+
+/** Podział `count` zdjęć na sceny w danym tempie. */
+function cut(count: number, pace: number): [Layout, number][] {
+  const out: [Layout, number][] = [];
+  for (let left = count, turn = 0; left > 0; turn += 1) {
+    const [layout, usual] = PACES[pace]![turn % PACES[pace]!.length]!;
+    const size = left - usual < 3 ? left : usual;
+    out.push([layout, size]);
+    left -= size;
+  }
+  return out;
+}
+/** Czas galerii w sekundach, zgodny z `viewMs`. */
+const galleryS = (count: number, pace: number) => cut(count, pace).reduce((sum, [layout, size]) => sum + (layout === 'collage' ? 5 : layout === 'polaroids' ? 2 + size * 0.9 : Math.max(3, size * 2.6)), 0);
+
+/** Jak najwięcej zdjęć wyjazdu w `seconds` sekund: najpierw liczy się liczba zdjęć, potem spokojne tempo. */
+export function gallery(photos: YearTrip['photos'], seconds: number): Gallery {
+  // Najkrótsza galeria to jeden kolaż; ułamek sekundy zapasu na zaokrąglenia.
+  const limit = Math.max(seconds, 5) + 0.01;
+  for (let count = photos.length; count > 0; count -= 1) {
+    const pace = PACES.findIndex((_, each) => galleryS(count, each) <= limit);
+    if (pace < 0) continue;
+    const ids = pickPhotos(photos, count).map((photo) => photo.id);
+    return cut(count, pace).map(([layout, size]) => ({ photoIds: ids.splice(0, size), layout }));
+  }
+  return [];
+}
+
+/** Czas, w którym mieszczą się wszystkie zdjęcia wyjazdu z planszą, przejazdem i trasą. */
+const needS = (trip: YearTrip, pace: number) => SECONDS.card + (outboundLeg(trip) ? SECONDS.travel : 0) + (trip.legs.some((each) => each.track && each.line) ? SECONDS.track : 0) + galleryS(trip.photos.length, pace);
 
 /** Sceny jednego wyjazdu na `seconds` sekund: im mniej czasu, tym prościej (sama plansza ze zdjęciem). */
 function tripScenes(trip: YearTrip, seconds: number, options: { rank?: number; about?: boolean }): Draft[] {
@@ -65,26 +105,13 @@ function tripScenes(trip: YearTrip, seconds: number, options: { rank?: number; a
   };
   if (leg && seconds >= 13) add('travel', { legId: leg.id, ...(leg.mode === 'flight' && seconds >= 20 ? { pass: true } : {}) }, SECONDS.travel);
   add('card', options.rank ? { rank: options.rank } : {}, SECONDS.card);
-  if (options.about && left >= 25) add('about', {}, 9);
+  // Plansza o miejscu i kolejne klipy nie mogą zabrać czasu zdjęciom.
+  const spare = () => left - galleryS(trip.photos.length, DENSEST);
+  if (options.about && left >= 25 && spare() >= SECONDS.about) add('about', {}, SECONDS.about);
   const track = trip.legs.find((each) => each.track && each.line);
   if (track && left >= 16) add('track', { legId: track.id }, SECONDS.track);
-  for (const clip of [...trip.clips].slice(0, Math.max(0, Math.floor(left / 30) + (left >= 14 ? 1 : 0)))) add('clip', { clipId: clip.id, lengthS: clipSeconds(clip.seconds) }, clipSeconds(clip.seconds));
-  if (trip.photos.length === 0 || left < 3) return out;
-
-  const photos = pickPhotos(trip.photos, Math.min(Math.max(3, Math.floor(left / SECONDS.photo)), 30)).map((photo) => photo.id);
-  if (photos.length <= 6) {
-    add('photos', { photoIds: photos, layout: left < 8 && photos.length >= 3 ? 'collage' : 'kenburns' }, 0);
-    return out;
-  }
-  // Dłuższa galeria na zmianę: pełny kadr, polaroidy na mapie, kolaż.
-  const layouts = ['kenburns', 'polaroids', 'kenburns', 'collage'] as const;
-  for (let at = 0, turn = 0; at < photos.length; turn += 1) {
-    const layout = layouts[turn % layouts.length]!;
-    let size = layout === 'kenburns' ? 4 : 5;
-    if (photos.length - at - size < 3) size = photos.length - at;
-    add('photos', { photoIds: photos.slice(at, at + size), layout }, 0);
-    at += size;
-  }
+  for (const [i, clip] of trip.clips.slice(0, Math.max(0, Math.floor(left / 30) + (left >= 14 ? 1 : 0))).entries()) if (i === 0 || spare() >= clipSeconds(clip.seconds)) add('clip', { clipId: clip.id, lengthS: clipSeconds(clip.seconds) }, clipSeconds(clip.seconds));
+  if (left >= 3) for (const params of gallery(trip.photos, left)) add('photos', params, 0);
   return out;
 }
 
@@ -111,10 +138,29 @@ export function storyboard(data: YearData, options: FilmOptions): Draft[] {
     next: data.next.length > 0 && long ? [scene('next')] : [],
   };
 
-  /** Podział czasu między wyjazdy według wagi, z minimum na samą planszę. */
+  /** Czas według wagi, ale najwyżej `cap` na wyjazd; nadwyżka przechodzi na pozostałe. */
+  const fill = (trips: readonly YearTrip[], seconds: number, cap: (trip: YearTrip) => number) => {
+    const out = new Map<string, number>();
+    let [open, left] = [[...trips], Math.max(0, seconds)];
+    while (open.length > 0) {
+      const total = open.reduce((sum, trip) => sum + weight(trip), 0) || 1;
+      const full = open.filter((trip) => cap(trip) <= (left * weight(trip)) / total);
+      for (const trip of full.length > 0 ? full : open) out.set(trip.id, full.length > 0 ? cap(trip) : (left * weight(trip)) / total);
+      if (full.length === 0) break;
+      left -= full.reduce((sum, trip) => sum + cap(trip), 0);
+      open = open.filter((trip) => !full.includes(trip));
+    }
+    return out;
+  };
+  /** Podział czasu między wyjazdy: najpierw tyle, żeby weszły wszystkie zdjęcia, potem na spokojniejsze tempo, a reszta według wagi. Minimum to sama plansza. */
   const share = (trips: readonly YearTrip[], seconds: number) => {
-    const total = trips.reduce((sum, trip) => sum + weight(trip), 0) || 1;
-    return new Map(trips.map((trip) => [trip.id, Math.max(5, (seconds * weight(trip)) / total)]));
+    const time = new Map(trips.map((trip) => [trip.id, 0]));
+    for (const cap of [(trip: YearTrip) => needS(trip, DENSEST), (trip: YearTrip) => needS(trip, 0), () => Infinity]) {
+      const before = new Map(time);
+      const left = seconds - [...before.values()].reduce((sum, each) => sum + each, 0);
+      for (const [id, more] of fill(trips, left, (trip) => Math.max(0, cap(trip) - before.get(trip.id)!))) time.set(id, before.get(id)! + more);
+    }
+    return new Map([...time].map(([id, each]) => [id, Math.max(SECONDS.card, each)]));
   };
   const head = [scene('title')];
   const tail = [...extras.next, scene('outro')];
@@ -124,8 +170,11 @@ export function storyboard(data: YearData, options: FilmOptions): Draft[] {
     case 'kronika': {
       const before = [...head, extras.calendar];
       const after = [...(long ? extras.months : []), extras.stats, extras.star, ...extras.mosaic, ...tail];
-      const chapters = long && new Set(byDate.map((trip) => monthOf(trip.start))).size >= 3;
-      const time = share(byDate, lengthS - cost(before) - cost(after) - (chapters ? 3 * byDate.length : 0));
+      const count = new Set(byDate.map((trip) => monthOf(trip.start))).size;
+      const room = lengthS - cost(before) - cost(after);
+      // Nazwy miesięcy tylko wtedy, gdy obok planszy każdego wyjazdu zmieści się choć jeden kolaż.
+      const chapters = long && count >= 3 && room - 3 * count >= byDate.length * (SECONDS.card + 5);
+      const time = share(byDate, room - (chapters ? 3 * count : 0));
       let month = -1;
       const body = byDate.flatMap((trip) => {
         const now = monthOf(trip.start);
@@ -141,7 +190,7 @@ export function storyboard(data: YearData, options: FilmOptions): Draft[] {
       return [...head, ...byDate.flatMap((trip) => tripScenes(trip, time.get(trip.id)!, { about: lengthS >= 300 })), ...after];
     }
     case 'liczby': {
-      const top = byWeight.slice(0, long ? 5 : 2).sort((a, b) => a.start.localeCompare(b.start));
+      const top = byWeight.slice(0, long ? Math.max(5, Math.round(lengthS / 50)) : 2).sort((a, b) => a.start.localeCompare(b.start));
       const before = [...head, extras.calendar, extras.stats, ...extras.earth];
       const after = [...extras.countries, ...extras.awards, ...extras.months, extras.star, ...extras.mosaic, ...tail];
       const time = share(top, lengthS - cost(before) - cost(after));
@@ -163,8 +212,11 @@ export function storyboard(data: YearData, options: FilmOptions): Draft[] {
       const main = byWeight.slice(0, lengthS >= 300 ? 3 : lengthS >= 180 ? 2 : 1).sort((a, b) => a.start.localeCompare(b.start));
       const rest = byDate.filter((trip) => !main.includes(trip)).slice(0, Math.floor(lengthS / 12));
       const after = [extras.stats, extras.star, ...extras.mosaic, ...tail];
-      const time = share(main, lengthS - cost(head) - cost(after) - rest.length * 5 - (rest.length > 0 ? 3 : 0));
-      return [...head, ...main.flatMap((trip) => tripScenes(trip, time.get(trip.id)!, { about: true })), ...(rest.length > 0 ? [scene('chapter', { heading: 'A poza tym' }), ...rest.flatMap((trip) => tripScenes(trip, 5, {}))] : []), ...after];
+      const room = lengthS - cost(head) - cost(after) - rest.length * SECONDS.card - (rest.length > 0 ? 3 : 0);
+      // Gdy główne wyprawy pokażą już wszystkie zdjęcia, reszta czasu idzie na galerie pozostałych.
+      const spare = rest.length > 0 ? Math.max(0, room - main.reduce((sum, trip) => sum + needS(trip, 0) + SECONDS.about, 0)) : 0;
+      const [time, short] = [share(main, room - spare), share(rest, rest.length * SECONDS.card + spare)];
+      return [...head, ...main.flatMap((trip) => tripScenes(trip, time.get(trip.id)!, { about: true })), ...(rest.length > 0 ? [scene('chapter', { heading: 'A poza tym' }), ...rest.flatMap((trip) => tripScenes(trip, spare > 0 ? short.get(trip.id)! : SECONDS.card, {}))] : []), ...after];
     }
   }
 }

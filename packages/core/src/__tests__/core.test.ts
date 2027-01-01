@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { alongArc, arcLine, beatView, checkNarration, computedFacts, CONCEPTS, conceptPicks, dateRange, detectTrips, distanceKm, factsOf, FILM_LENGTHS, nearestAirport, numbersIn, onlyTrips, pickPhotos, plainNarration, plural, readGpx, readPoint, sceneChoices, sceneFacts, sceneMs, sceneView, type Shot, sliceLine, storyboard, subtitleLines, yearAwards, yearStats } from '../index.ts';
+import { alongArc, arcLine, beatView, checkNarration, computedFacts, CONCEPTS, conceptPicks, dateRange, detectTrips, distanceKm, factsOf, FILM_LENGTHS, gallery, nearestAirport, numbersIn, onlyTrips, pickPhotos, plainNarration, plural, readGpx, readPoint, sceneChoices, sceneFacts, sceneMs, sceneView, type Shot, sliceLine, storyboard, subtitleLines, yearAwards, yearStats } from '../index.ts';
 import { sample } from './fixture.ts';
 
 const home = { name: 'Wrocław', lat: 51.11, lng: 17.03 };
@@ -127,6 +127,30 @@ describe('scenariusz', () => {
       });
     }
   }
+  const shown = (concept: (typeof CONCEPTS)[number], lengthS: number) => storyboard(sample, { concept, lengthS, format: '16:9', theme: 'atlas', tone: 'cieply' }).flatMap((scene) => (scene.type === 'photos' ? [scene.params] : []));
+  it.each(CONCEPTS)('%s: długi film pokazuje wszystkie zdjęcia, każde raz', (concept) => {
+    for (const lengthS of [300, 600]) {
+      const ids = shown(concept, lengthS).flatMap((params) => params.photoIds!);
+      expect(new Set(ids).size).toBe(ids.length);
+      if (lengthS === 600) expect(ids.length).toBe(116);
+    }
+  });
+  it('galeria mieści się w czasie i w układzie, a przy braku czasu gubi jak najmniej zdjęć', () => {
+    const { photos } = sample.trips[1]!;
+    let before = 0;
+    for (const seconds of [3, 5, 8, 12, 20, 30, 45, 80]) {
+      const scenes = gallery(photos, seconds);
+      const views = scenes.map((params) => sceneView({ type: 'photos', tripId: 'maroko', params }, sample)!);
+      expect(views.reduce((sum, view) => sum + sceneMs(view, ''), 0) / 1000).toBeLessThanOrEqual(Math.max(seconds, 5) + 0.02);
+      for (const { layout, photoIds } of scenes) expect(photoIds.length).toBeLessThanOrEqual(layout === 'collage' ? 9 : layout === 'polaroids' ? 8 : 6);
+      const count = scenes.flatMap((params) => params.photoIds).length;
+      expect(count).toBeGreaterThanOrEqual(before);
+      before = count;
+    }
+    expect(before).toBe(40);
+    expect(gallery(photos, 5)[0]!.photoIds).toHaveLength(9);
+    expect(gallery([], 30)).toEqual([]);
+  });
   it('do dodania są tylko sceny, które dadzą obraz', () => {
     const choices = sceneChoices(sample);
     const types = choices.map((each) => each.type);

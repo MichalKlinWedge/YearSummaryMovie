@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { activity, addMedia, claim, connect, copyFilm, dataFile, type Db, enqueue, fail, FatalError, films, finish, freeFilmName, homes, jobs, legs, loadFacts, loadFilm, loadStory, loadYear, media, moveLegDates, narrationHash, narrations, newId, notes, openDb, projects, rebuildLegs, refreshFacts, saveTemp, scenes, stops, trips, users } from '../index.ts';
+import { activity, addMedia, claim, connect, copyFilm, dataFile, type Db, enqueue, fail, FatalError, films, finish, freeFilmName, homes, jobs, legs, loadFacts, loadFilm, loadStory, loadYear, media, missingWith, moveLegDates, narrationHash, narrations, newId, notes, openDb, projects, rebuildLegs, refreshFacts, saveTemp, scenes, stops, trips, users } from '../index.ts';
 
 let db: Db;
 const [userId, projectId] = [newId(), newId()];
@@ -50,6 +50,9 @@ describe('dane roku', () => {
     expect(film.props.scenes.map((scene) => scene.view.type)).toEqual(['title', 'travel']);
     expect(film.missingVoice).toHaveLength(1);
     expect(film.dropped).toHaveLength(1);
+    // Nagranie innym głosem nie liczy się dla obecnego, ale wraca po zmianie głosu.
+    const recorded = new Set([narrationHash('Rok 2026.', 'Kore')]);
+    expect([missingWith(film, 'Sulafat'), missingWith({ ...film, recorded }, 'Sulafat'), missingWith({ ...film, recorded }, 'Kore')]).toEqual([1, 1, 0]);
     expect(film.props.scenes[1]!.view).toMatchObject({ from: { code: 'WRO' }, to: { code: 'RAK' }, pass: true });
 
     // Film z wybranych wyjazdów: sceny innych wypadają, a migawka sprzed wyboru pokazuje wszystkie.

@@ -86,7 +86,9 @@ export async function loadFacts(db: Db, projectId: string): Promise<Fact[]> {
 export const narrationHash = (text: string, voice: string) => createHash('sha1').update(`${voice}\n${text.trim()}`).digest('hex');
 
 export type FilmRow = typeof films.$inferSelect;
-export type LoadedFilm = { film: FilmRow; story: StoryScene[]; props: FilmProps; missingVoice: string[]; dropped: string[] };
+export type LoadedFilm = { film: FilmRow; story: StoryScene[]; props: FilmProps; missingVoice: string[]; dropped: string[]; /** Odciski wszystkich nagrań filmu, także innymi głosami. */ recorded: ReadonlySet<string> };
+/** Ile scen trzeba by nagrać, gdyby film czytał ten głos. */
+export const missingWith = ({ story, dropped, recorded }: Pick<LoadedFilm, 'story' | 'dropped' | 'recorded'>, voice: string) => story.filter((scene) => scene.text.trim() !== '' && !dropped.includes(scene.key) && !recorded.has(narrationHash(scene.text, voice))).length;
 /** Migawka filmu w `film_versions.script`. */
 export type FilmSnapshot = { film: Pick<FilmRow, 'title' | 'concept' | 'lengthS' | 'format' | 'tone' | 'voice' | 'theme' | 'subtitles' | 'music' | 'kind'> & { /** Brak w migawkach sprzed wyboru wyjazdów. */ tripIds?: string[] | null }; story: StoryScene[] };
 
@@ -120,5 +122,5 @@ export async function loadFilm(db: Db, filmId: string, urls: Urls, options: { da
     out.push({ key: scene.key, view, text: scene.text, ms: sceneMs(view, scene.text, voice?.ms), ...(voice ? { audio: { url: urls.file(voice.file), ms: voice.ms } } : {}) });
   }
   const music: FilmMusic | undefined = film.music ? { url: urls.file(film.music.file), volume: film.music.volume, skipS: film.music.skipS } : undefined;
-  return { film, story, missingVoice, dropped, props: { scenes: out, theme: film.theme, format: film.format, subtitles: film.subtitles, mapBase: options.mapBase ?? MAP_BASE, ...(music ? { music } : {}) } };
+  return { film, story, missingVoice, dropped, recorded: new Set(voices.keys()), props: { scenes: out, theme: film.theme, format: film.format, subtitles: film.subtitles, mapBase: options.mapBase ?? MAP_BASE, ...(music ? { music } : {}) } };
 }

@@ -1,6 +1,6 @@
 import { VOICES } from '@film/ai';
 import { checkNarration, factsOf, filmFrames, FPS, onlyTrips, outboundLeg, sceneChoices, sceneFacts, TRAVEL_LABEL } from '@film/core';
-import { activity, filmVersions, loadFacts, loadFilm, loadYear, renders, shareLinks } from '@film/db';
+import { activity, filmVersions, loadFacts, loadFilm, loadYear, missingWith, renders, shareLinks } from '@film/db';
 import { and, desc, eq, gt, inArray } from 'drizzle-orm';
 import type { Metadata } from 'next';
 
@@ -19,7 +19,7 @@ export default async function FilmPage({ params }: Props) {
   const { db, project, film: row } = await ownFilm((await params).id);
   const urls = webUrls(row.id);
   const data = onlyTrips(await loadYear(db, project.id, urls), row.tripIds);
-  const [{ film, story, props, missingVoice, dropped }, known, files, jobs, choices] = await Promise.all([
+  const [{ film, story, props, missingVoice, dropped, recorded }, known, files, jobs, choices] = await Promise.all([
     loadFilm(db, row.id, urls, { data }), loadFacts(db, project.id),
     db.select({ render: renders, number: filmVersions.number }).from(renders).innerJoin(filmVersions, eq(filmVersions.id, renders.versionId)).where(eq(renders.filmId, row.id)).orderBy(desc(renders.createdAt)),
     activity(db, project.id), tripChoices(db, project.id),
@@ -27,6 +27,7 @@ export default async function FilmPage({ params }: Props) {
   const facts = factsOf(known, data);
   const shared = files.length > 0 ? await db.select({ renderId: shareLinks.renderId, until: shareLinks.expiresAt }).from(shareLinks).where(and(inArray(shareLinks.renderId, files.map((each) => each.render.id)), gt(shareLinks.expiresAt, new Date()))) : [];
   const extra = [String(project.year), String(project.year + 1), film.title, data.home.name];
+  const spoken = props.scenes.some((scene) => scene.text.trim() !== '');
   const shown = new Map(props.scenes.map((scene) => [scene.key, scene]));
   return (
     <Shell crumbs={[{ href: `/rok/${project.id}`, label: project.title }, { href: `/rok/${project.id}/filmy`, label: 'Filmy' }]}>
@@ -36,7 +37,7 @@ export default async function FilmPage({ params }: Props) {
         props={props}
         seconds={filmFrames(props.scenes) / FPS}
         ai={Boolean(process.env.GEMINI_API_KEY)}
-        voices={VOICES}
+        voices={VOICES.map((voice) => ({ ...voice, ...(spoken ? { missing: missingWith({ story, dropped, recorded }, voice.name) } : {}) }))}
         choices={choices}
         addable={sceneChoices(data)}
         scenes={story.map((scene) => {

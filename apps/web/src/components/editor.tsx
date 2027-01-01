@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { addScene, makeVoice, moveScene, proposeMusic, relayFilm, removeFilm, removeScene, saveFilm, saveScene, setMusic, writeTexts } from '@/actions/film';
 
-import { FilmOptions, type Options } from './film-options';
+import { FilmOptions, type Options, type Voice } from './film-options';
 import type { TripChoice } from './trip-picker';
 import { Act, ActionForm, Field, say, useAct } from './ui';
 
@@ -24,7 +24,7 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.ro
 const FORM = 'scenariusz';
 const HEADED: ReadonlySet<ViewType> = new Set(['title', 'chapter', 'card', 'photos', 'track', 'clip', 'stats', 'star', 'countries', 'awards', 'about', 'next', 'outro', 'mosaic']);
 
-export function Editor({ film, props, seconds, scenes, trips, choices, addable, voices, ai }: { film: EditorFilm; props: FilmProps; seconds: number; scenes: EditorScene[]; trips: EditorTrip[]; /** Wszystkie wyjazdy roku, także spoza filmu. */ choices: TripChoice[]; addable: Addable; voices: readonly { name: string; label: string }[]; ai: boolean }) {
+export function Editor({ film, props, seconds, scenes, trips, choices, addable, voices, ai }: { film: EditorFilm; props: FilmProps; seconds: number; scenes: EditorScene[]; trips: EditorTrip[]; /** Wszystkie wyjazdy roku, także spoza filmu. */ choices: TripChoice[]; addable: Addable; voices: readonly Voice[]; ai: boolean }) {
   const player = useRef<PlayerRef>(null);
   const [selected, setSelected] = useState(scenes[0]?.key ?? null);
   const [dragged, setDragged] = useState<string | null>(null);

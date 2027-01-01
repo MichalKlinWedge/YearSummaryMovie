@@ -4,6 +4,7 @@ import { asc, eq } from 'drizzle-orm';
 import type { Metadata } from 'next';
 
 import { addHome, addUser, changePassword, removeHome, removePerson, setConsent } from '@/actions/account';
+import { AiSettings } from '@/components/ai-settings';
 import { Shell } from '@/components/shell';
 import { Act, ActionForm, CityField, Field } from '@/components/ui';
 import { requireUser } from '@/lib/server';
@@ -17,23 +18,26 @@ export default async function Settings() {
     <Shell>
       <h1 className="mb-6">Ustawienia</h1>
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
-        <section className="card p-5">
-          <h2>Dom</h2>
-          <p className="hint mt-1 mb-4">Stąd startują trasy w filmie. Pokazuję tylko miejscowość, nigdy adres. Po przeprowadzce dodaj drugi dom z datami.</p>
-          <ul className="mb-5 divide-y divide-line">
-            {places.map((home) => (
-              <li key={home.id} className="flex items-center gap-3 py-2 text-sm">
-                <span className="font-medium">{home.name}{home.country ? `, ${countryName(home.country)}` : ''}</span>
-                <span className="text-soft">{home.from && home.to ? dateRange(home.from, home.to) : home.from ? `od ${home.from}` : home.to ? `do ${home.to}` : 'zawsze'}</span>
-                <Act className="btn btn-quiet ml-auto" run={removeHome.bind(null, home.id)} ask={`Usunąć dom „${home.name}”?`}>Usuń</Act>
-              </li>
-            ))}
-          </ul>
-          <ActionForm action={addHome} submit="Dodaj dom" reset>
-            <CityField />
-            <div className="grid grid-cols-2 gap-3"><Field label="Od (opcjonalnie)"><input className="field" type="date" name="from" /></Field><Field label="Do (opcjonalnie)"><input className="field" type="date" name="to" /></Field></div>
-          </ActionForm>
-        </section>
+        <div className="space-y-6">
+          <section className="card p-5">
+            <h2>Dom</h2>
+            <p className="hint mt-1 mb-4">Stąd startują trasy w filmie. Pokazuję tylko miejscowość, nigdy adres. Po przeprowadzce dodaj drugi dom z datami.</p>
+            <ul className="mb-5 divide-y divide-line">
+              {places.map((home) => (
+                <li key={home.id} className="flex items-center gap-3 py-2 text-sm">
+                  <span className="font-medium">{home.name}{home.country ? `, ${countryName(home.country)}` : ''}</span>
+                  <span className="text-soft">{home.from && home.to ? dateRange(home.from, home.to) : home.from ? `od ${home.from}` : home.to ? `do ${home.to}` : 'zawsze'}</span>
+                  <Act className="btn btn-quiet ml-auto" run={removeHome.bind(null, home.id)} ask={`Usunąć dom „${home.name}”?`}>Usuń</Act>
+                </li>
+              ))}
+            </ul>
+            <ActionForm action={addHome} submit="Dodaj dom" reset>
+              <CityField />
+              <div className="grid grid-cols-2 gap-3"><Field label="Od (opcjonalnie)"><input className="field" type="date" name="from" /></Field><Field label="Do (opcjonalnie)"><input className="field" type="date" name="to" /></Field></div>
+            </ActionForm>
+          </section>
+          <AiSettings db={db} userId={user.id} />
+        </div>
         <div className="space-y-6">
           <section className="card p-5">
             <h2>Osoby</h2>

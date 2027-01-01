@@ -50,7 +50,7 @@ async function call(config: AiConfig, path: string, payload?: unknown, timeoutMs
     const model = /^\/([^:?]+):/.exec(path)?.[1];
     // Zerowy limit przychodzi bez `quotaValue`.
     if (requests && model) await config.onLimit?.(decodeURIComponent(model), Number(requests.quotaValue ?? 0) || 0);
-    if (daily) throw new AiError(`Wyczerpany dzienny limit Gemini.${free} Wybierz inny model w ustawieniach roku, spróbuj jutro albo włącz płatny poziom w Google AI Studio.`, undefined, true);
+    if (daily) throw new AiError(`Wyczerpany dzienny limit Gemini.${free} Wybierz inny model w ustawieniach, spróbuj jutro albo włącz płatny poziom w Google AI Studio.`, undefined, true);
     throw new AiError(`Limit zapytań Gemini na minutę.${free}`, (Number.isFinite(delay) ? Math.ceil(delay) : 30) * 1000, true);
   }
   if (response.status >= 500) throw new AiError(`Gemini chwilowo nie działa (HTTP ${response.status}).`, 20_000, true);

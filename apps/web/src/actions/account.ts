@@ -73,6 +73,17 @@ export async function addUser(_: Result, form: FormData): Promise<Result> {
   });
 }
 
+const ModelId = z.string().regex(/^[\w.-]{0,80}$/, 'Wybierz model z listy.');
+/** Pusty wybór = model dobiera aplikacja. */
+export async function saveModels(_: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, user } = await requireUser();
+    const [aiText, aiSpeech] = [ModelId.parse(text(form, 'aiText')), ModelId.parse(text(form, 'aiSpeech'))];
+    await db.update(users).set({ aiText: aiText || null, aiSpeech: aiSpeech || null }).where(eq(users.id, user.id));
+    return { done: 'Zapisane. Uruchom zadanie jeszcze raz.' };
+  });
+}
+
 const Home = z.object({ name: z.string().min(1, 'Wybierz miejscowość z listy.').max(120), lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180), from: Day.nullable(), to: Day.nullable() });
 /** Dokładny punkt służy tylko wykrywaniu; w filmie i dla AI jest środek miejscowości, a przy wpisanych współrzędnych punkt zaokrąglony do ok. 1 km. */
 export async function addHome(_: Result, form: FormData): Promise<Result> {

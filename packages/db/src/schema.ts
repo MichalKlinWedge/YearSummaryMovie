@@ -31,6 +31,9 @@ export const users = mysqlTable('users', {
   email: varchar('email', { length: 190 }).notNull().unique(),
   passwordHash: varchar('password_hash', { length: 255 }).notNull(),
   role: mysqlEnum('role', ['admin', 'user']).notNull().default('user'),
+  /** Modele Gemini wybrane do tekstów i do lektora; `null` = dobiera aplikacja. */
+  aiText: varchar('ai_text', { length: 80 }),
+  aiSpeech: varchar('ai_speech', { length: 80 }),
   createdAt: created(),
 });
 
@@ -54,7 +57,7 @@ export const homes = mysqlTable('homes', {
   to: date('valid_to', { mode: 'string' }),
 });
 
-export type ProjectSettings = { homeKm?: number; farKm?: number; aiPhotos?: boolean; /** Modele Gemini wybrane do tekstów i do lektora; brak = dobiera aplikacja. */ aiText?: string; aiSpeech?: string; weather?: boolean; knownCountries?: string[]; next?: { title: string; when: string }[] };
+export type ProjectSettings = { homeKm?: number; farKm?: number; aiPhotos?: boolean; weather?: boolean; knownCountries?: string[]; next?: { title: string; when: string }[] };
 export const projects = mysqlTable('year_projects', {
   id: id(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),

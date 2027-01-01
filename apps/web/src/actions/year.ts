@@ -317,6 +317,16 @@ export async function setFact(projectId: string, factId: string, state: 'confirm
   });
 }
 
+/** Własna wersja faktu od AI; poprawiony fakt jest zatwierdzony. Pozostałe fakty liczą się z danych, więc poprawia się dane. */
+export async function editFact(projectId: string, factId: string, body: string): Promise<Result> {
+  return act(async () => {
+    const { db } = await ownProject(projectId);
+    const next = z.string().trim().min(1, 'Wpisz treść faktu.').max(1000).parse(body);
+    await db.update(facts).set({ text: next, state: 'confirmed' }).where(and(eq(facts.id, factId), eq(facts.projectId, projectId), eq(facts.source, 'ai')));
+    return { done: 'Zapisane.' };
+  });
+}
+
 export async function editMedia(mediaId: string, change: { favorite?: boolean; hidden?: boolean; caption?: string; tripId?: string | null }): Promise<Result> {
   return act(async () => {
     const { db, project } = await ownMedia(mediaId);

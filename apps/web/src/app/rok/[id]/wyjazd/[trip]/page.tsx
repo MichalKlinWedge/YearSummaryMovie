@@ -4,6 +4,7 @@ import { and, asc, eq, ne } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 
 import { addPerson, addStop, confirmFacts, dropPerson, makeFacts, removeNote, saveTrip, setFact, setTripState, splitTrip } from '@/actions/year';
+import { EditFact } from '@/components/edit-fact';
 import { MediaGrid } from '@/components/media-grid';
 import { Proposals } from '@/components/proposals';
 import { Legs, Merge, NoteForm, Stops } from '@/components/trip-parts';
@@ -83,7 +84,7 @@ export default async function Trip({ params }: { params: Promise<{ id: string; t
               <details className="mt-4">
                 <summary className="font-medium">Zatwierdzone ({settled.filter((fact) => fact.state === 'confirmed').length})</summary>
                 <p className="hint mt-1 mb-3">Odrzucony fakt nie trafi do tekstów.</p>
-                <ul className="divide-y divide-line">{settled.map((fact) => <li key={fact.id} className="flex items-start gap-3 py-2 text-sm"><span className={`min-w-0 flex-1 ${fact.state === 'rejected' ? 'text-soft line-through' : ''}`}>{fact.text}</span><span className="pill">{factLabel(fact, stopIds)}</span><Act className="btn btn-quiet" run={setFact.bind(null, project.id, fact.id, fact.state === 'rejected' ? 'confirmed' : 'rejected')}>{fact.state === 'rejected' ? 'Przywróć' : 'Odrzuć'}</Act></li>)}</ul>
+                <ul className="divide-y divide-line">{settled.map((fact) => <li key={fact.id} className="flex items-start gap-3 py-2 text-sm"><div className={`min-w-0 flex-1 ${fact.state === 'rejected' ? 'text-soft line-through' : ''}`}>{fact.source === 'ai' && fact.state === 'confirmed' ? <EditFact projectId={project.id} id={fact.id} text={fact.text} submit="Zapisz" /> : fact.text}</div><span className="pill">{factLabel(fact, stopIds)}</span><Act className="btn btn-quiet" run={setFact.bind(null, project.id, fact.id, fact.state === 'rejected' ? 'confirmed' : 'rejected')}>{fact.state === 'rejected' ? 'Przywróć' : 'Odrzuć'}</Act></li>)}</ul>
               </details>
             ) : null}
           </section>

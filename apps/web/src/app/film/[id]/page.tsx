@@ -1,4 +1,4 @@
-import { VOICES } from '@film/ai';
+import { hasGemini, VOICES } from '@film/ai';
 import { checkNarration, factsOf, filmFrames, FPS, onlyTrips, outboundLeg, sceneChoices, sceneFacts, TRAVEL_LABEL } from '@film/core';
 import { activity, filmVersions, loadFacts, loadFilm, loadYear, missingWith, renders, shareLinks } from '@film/db';
 import { and, desc, eq, gt, inArray } from 'drizzle-orm';
@@ -36,7 +36,7 @@ export default async function FilmPage({ params }: Props) {
         film={{ id: film.id, kind: film.kind, name: film.name, title: film.title, concept: film.concept, lengthS: film.lengthS, format: film.format, tone: film.tone, voice: film.voice, theme: film.theme, subtitles: film.subtitles, tripIds: film.tripIds, music: film.music ? { name: film.music.name, volume: film.music.volume, skipS: film.music.skipS, bpm: film.music.bpm, own: !film.music.mood } : null }}
         props={props}
         seconds={filmFrames(props.scenes) / FPS}
-        ai={Boolean(process.env.GEMINI_API_KEY)}
+        ai={hasGemini()}
         voices={VOICES.map((voice) => ({ ...voice, ...(spoken ? { missing: missingWith({ story, dropped, recorded }, voice.name) } : {}) }))}
         choices={choices}
         addable={sceneChoices(data)}

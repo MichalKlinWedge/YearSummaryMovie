@@ -1,3 +1,4 @@
+import { hasGemini } from '@film/ai';
 import { counted } from '@film/core';
 import { facts, notes, stops, trips } from '@film/db';
 import { and, asc, eq } from 'drizzle-orm';
@@ -36,7 +37,7 @@ export default async function Facts({ params }: { params: Promise<{ id: string }
       <section className="card p-5">
         <h2 className="mb-1">Ułóż fakty dla wielu wyjazdów</h2>
         <p className="hint mb-4">AI ubierze luźne notatki w zdania i dołoży ciekawostki o odwiedzonych miejscach. Na początku zaznaczone są wyjazdy z notatkami, dla których AI jeszcze nic nie ułożyło. Ponowne układanie wymienia tylko niezatwierdzone propozycje.</p>
-        {choices.length === 0 ? <p>Najpierw potwierdź przynajmniej jeden wyjazd.</p> : process.env.GEMINI_API_KEY ? (
+        {choices.length === 0 ? <p>Najpierw potwierdź przynajmniej jeden wyjazd.</p> : hasGemini() ? (
           <ActionForm action={makeManyFacts.bind(null, project.id)} submit="Ułóż fakty z AI">
             <TripPicker label="Wybrane wyjazdy" trips={list.map((each) => each.choice)} value={list.filter((each) => each.fresh).map((each) => each.trip.id)} open />
           </ActionForm>

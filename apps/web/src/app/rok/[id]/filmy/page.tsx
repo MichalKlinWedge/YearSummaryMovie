@@ -1,4 +1,4 @@
-import { DEFAULT_VOICE, VOICES } from '@film/ai';
+import { DEFAULT_VOICE, hasGemini, VOICES } from '@film/ai';
 import { CONCEPT_LABEL, conceptPicks, type ConceptId, counted, SHORT_LENGTHS, THEME_LABEL, THEMES } from '@film/core';
 import { films, loadYear, renders } from '@film/db';
 import { desc, eq, inArray } from 'drizzle-orm';
@@ -38,7 +38,7 @@ export default async function Films({ params, searchParams }: { params: Promise<
       {!chosen ? <section><h1>Nowy film</h1><p className="mt-3">Film powstaje z potwierdzonych wyjazdów. <Link href={`/rok/${project.id}`} className="font-medium underline">Potwierdź choć jeden</Link> i wróć tutaj.</p></section> : (
         <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_24rem]">
           <section>
-            <div className="mb-4 flex flex-wrap items-center gap-3"><h2 className="text-2xl">Jak opowiedzieć {project.year}?</h2><Act className="btn ml-auto" run={runJob.bind(null, project.id, 'concepts')}>{process.env.GEMINI_API_KEY ? 'Poproś AI o propozycje' : 'Dobierz od nowa'}</Act></div>
+            <div className="mb-4 flex flex-wrap items-center gap-3"><h2 className="text-2xl">Jak opowiedzieć {project.year}?</h2><Act className="btn ml-auto" run={runJob.bind(null, project.id, 'concepts')}>{hasGemini() ? 'Poproś AI o propozycje' : 'Dobierz od nowa'}</Act></div>
             <ul className="mb-6 space-y-3">
               {picks.map((pick) => (
                 <li key={pick.id}>

@@ -1,5 +1,6 @@
 'use server';
 
+import { geminiAccounts } from '@film/ai';
 import { cityNear, homes, openDb, people, projects, users } from '@film/db';
 import { and, count, eq } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
@@ -81,6 +82,17 @@ export async function saveModels(_: Result, form: FormData): Promise<Result> {
     const [aiText, aiSpeech] = [ModelId.parse(text(form, 'aiText')), ModelId.parse(text(form, 'aiSpeech'))];
     await db.update(users).set({ aiText: aiText || null, aiSpeech: aiSpeech || null }).where(eq(users.id, user.id));
     return { done: 'Zapisane. Uruchom zadanie jeszcze raz.' };
+  });
+}
+
+/** Konto Gemini dla następnych zadań; trwające kończą na poprzednim. */
+export async function chooseGemini(id: number): Promise<Result> {
+  return act(async () => {
+    const { db, user } = await requireUser();
+    const account = geminiAccounts().find((each) => each.id === id);
+    if (!account) throw new Said('Nie ma klucza tego konta w pliku .env.');
+    await db.update(users).set({ aiAccount: account.id }).where(eq(users.id, user.id));
+    return { done: `Następne zadania pójdą z konta „${account.name}”.` };
   });
 }
 

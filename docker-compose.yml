@@ -25,6 +25,11 @@ services:
       DATABASE_URL: mysql://film:${MYSQL_PASSWORD}@mysql:3306/film
       DATA_DIR: /app/data
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_NAME: ${GEMINI_NAME:-}
+      GEMINI_API_KEY_2: ${GEMINI_API_KEY_2:-}
+      GEMINI_NAME_2: ${GEMINI_NAME_2:-}
+      GEMINI_API_KEY_3: ${GEMINI_API_KEY_3:-}
+      GEMINI_NAME_3: ${GEMINI_NAME_3:-}
       AI_MODEL_TEXT: ${AI_MODEL_TEXT:-}
       AI_MODEL_TTS: ${AI_MODEL_TTS:-}
     ports: ["127.0.0.1:3100:3100"]

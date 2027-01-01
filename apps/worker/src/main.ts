@@ -1,4 +1,4 @@
-import { AiError } from '@film/ai';
+import { AiError, geminiAccounts } from '@film/ai';
 import { claim, connect, dataDir, detectWhenReady, fail, FatalError, finish, heartbeat, type Job, type JobType, openDb, renders } from '@film/db';
 import { eq } from 'drizzle-orm';
 import { mkdir } from 'node:fs/promises';
@@ -67,7 +67,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
   console.log('Kończę bieżące zadania; Ctrl+C jeszcze raz przerywa od razu.');
 });
 
-console.log(`Worker gotowy. Dane: ${root}. Gemini: ${process.env.GEMINI_API_KEY ? 'tak' : 'brak klucza, działam na regułach'}.`);
+console.log(`Worker gotowy. Dane: ${root}. Gemini: ${geminiAccounts().map((each) => each.name).join(', ') || 'brak klucza, działam na regułach'}.`);
 await Promise.all(LANES.flatMap(({ types, count }) => Array.from({ length: count }, () => lane(types))));
 await connect().pool.end();
 assets.close();

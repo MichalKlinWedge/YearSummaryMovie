@@ -1,3 +1,4 @@
+import { hasGemini } from '@film/ai';
 import { arcLine, dateRange, dayMonth, type LngLat, TRAVEL_LABEL, TRAVEL_MODES, TRIP_KIND_LABEL, TRIP_KINDS } from '@film/core';
 import { facts, homeFor, legs, media, notes, people, stops, tripPeople, trips } from '@film/db';
 import { and, asc, eq, ne } from 'drizzle-orm';
@@ -37,7 +38,7 @@ export default async function Trip({ params }: { params: Promise<{ id: string; t
     const [from, to] = [at(leg.fromStopId), at(leg.toStopId)];
     return from && to ? [arcLine(from, to, 40)] : [];
   });
-  const ai = Boolean(process.env.GEMINI_API_KEY);
+  const ai = hasGemini();
   const stopIds = places.map((stop) => stop.id);
   const [proposed, settled] = [proposalsOf(rows, stopIds), rows.filter((fact) => fact.state !== 'proposed')];
   return (

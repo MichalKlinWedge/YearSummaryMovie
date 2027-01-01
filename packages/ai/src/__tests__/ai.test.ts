@@ -2,7 +2,7 @@ import { computedFacts, storyboard, type StoryScene } from '@film/core';
 import { sample } from '@film/core/fixture';
 import { describe, expect, it, vi } from 'vitest';
 
-import { type AiConfig, AiError, asWav, composeFacts, describePhotos, factBatches, modelChoices, pickModels, proposeConcepts, speak, wavMs, writeScript } from '../index.ts';
+import { type AiConfig, AiError, asWav, composeFacts, describePhotos, factBatches, geminiAccount, geminiAccounts, modelChoices, pickModels, proposeConcepts, speak, wavMs, writeScript } from '../index.ts';
 
 const facts = computedFacts(sample).map((fact, i) => ({ ...fact, id: `f${i}`, state: 'confirmed' as const }));
 const scenes: (StoryScene & { ms: number })[] = storyboard(sample, { concept: 'atlas', lengthS: 60, format: '16:9', theme: 'atlas', tone: 'cieply' }).map((draft, i) => ({ ...draft, key: `s${i}`, text: i === 0 ? 'Mój tekst.' : '', locked: i === 0, factIds: [], ms: 5000 }));
@@ -23,6 +23,21 @@ function fake(answers: (object | { status: number; body: object })[]) {
 }
 
 describe('Gemini', () => {
+  it('czyta konta z .env i zastępuje konto bez klucza pierwszym z listy', () => {
+    const accounts = geminiAccounts({ GEMINI_API_KEY: ' a ', GEMINI_API_KEY_2: '', GEMINI_API_KEY_3: 'c', GEMINI_NAME_3: 'Prywatne' });
+    expect(accounts).toEqual([{ id: 1, name: 'Konto 1', key: 'a' }, { id: 3, name: 'Prywatne', key: 'c' }]);
+    expect(geminiAccount(3, accounts)?.key).toBe('c');
+    expect(geminiAccount(2, accounts)?.key).toBe('a');
+    expect(geminiAccount(1, [])).toBeNull();
+  });
+  it('model przeciążony na jednym koncie nie czeka na drugim', async () => {
+    const list = () => ({ raw: { models: ['gemini-8-flash', 'gemini-8-flash-lite'].map((name) => ({ name: `models/${name}` })) } });
+    const picture = [{ mimeType: 'image/jpeg', data: 'x' }];
+    const [one, two] = [fake([list(), { status: 503, body: {} }, { photos: [] }]), fake([list(), { photos: [] }])];
+    for (const { config } of [one, two]) await describePhotos({ ...config, textModel: undefined }, picture);
+    expect(one.asked.at(-1)!.url).toContain('/gemini-8-flash:');
+    expect(two.asked.at(-1)!.url).toContain('/gemini-8-flash-lite:');
+  });
   it('wybiera najnowsze stabilne modele', () => {
     expect(pickModels(['gemini-3.8-flash', 'gemini-4-flash-preview', 'gemini-3.5-flash', 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts', 'gemini-3.1-flash-tts-preview'])).toEqual({ text: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.8-flash-lite'], speech: ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'], spareSpeech: ['gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'] });
   });

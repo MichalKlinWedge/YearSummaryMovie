@@ -1,4 +1,4 @@
-import { max, sql } from 'drizzle-orm';
+import { eq, max, sql } from 'drizzle-orm';
 
 import type { Db } from './client.ts';
 import { aiLimits, aiRuns } from './schema.ts';
@@ -13,16 +13,16 @@ export function quotaDay(now = new Date()): { from: Date; to: Date } {
   return { from: new Date(from), to: new Date(from + DAY) };
 }
 
-export const saveLimit = (db: Db, model: string, daily: number) => db.insert(aiLimits).values({ model, daily, hitAt: new Date() }).onDuplicateKeyUpdate({ set: { daily, hitAt: new Date() } });
+export const saveLimit = (db: Db, account: number, model: string, daily: number) => db.insert(aiLimits).values({ account, model, daily, hitAt: new Date() }).onDuplicateKeyUpdate({ set: { daily, hitAt: new Date() } });
 
 /** `daily`: `null` = jeszcze nieznany, 0 = model tylko na płatnym poziomie. `spent`: Google dziś odmówił i od tej pory model nie odpowiedział. */
 export type ModelQuota = { used: number; daily: number | null; spent: boolean };
-export async function modelQuotas(db: Db, now = new Date()): Promise<Map<string, ModelQuota>> {
+export async function modelQuotas(db: Db, account: number, now = new Date()): Promise<Map<string, ModelQuota>> {
   const { from } = quotaDay(now);
-  // Klucz jest jeden, więc liczą się zapytania ze wszystkich lat i kont.
+  // Klucz jest wspólny, więc liczą się zapytania ze wszystkich lat i od wszystkich użytkowników.
   const [runs, limits] = await Promise.all([
-    db.select({ model: aiRuns.model, used: sql<number>`sum(${aiRuns.createdAt} >= ${from})`.mapWith(Number), last: max(aiRuns.createdAt) }).from(aiRuns).groupBy(aiRuns.model),
-    db.select().from(aiLimits),
+    db.select({ model: aiRuns.model, used: sql<number>`sum(${aiRuns.createdAt} >= ${from})`.mapWith(Number), last: max(aiRuns.createdAt) }).from(aiRuns).where(eq(aiRuns.account, account)).groupBy(aiRuns.model),
+    db.select().from(aiLimits).where(eq(aiLimits.account, account)),
   ]);
   const quotas = new Map<string, ModelQuota>(runs.map(({ model, used }) => [model, { used, daily: null, spent: false }]));
   for (const { model, daily, hitAt } of limits) {

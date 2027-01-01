@@ -60,6 +60,10 @@ Wszystko działa poza lektorem, propozycjami AI i oceną zdjęć. Teksty powstaj
 
 Na darmowym kluczu każdy model ma osobny dzienny limit. Lektor po jego wyczerpaniu sam przechodzi na kolejne darmowe modele. Do tekstów możesz wtedy wybrać inny w ustawieniach aplikacji, w części „Modele AI”. Obok widać dzisiejsze zużycie; wysokość limitu aplikacja poznaje, gdy Google pierwszy raz odmówi.
 
+### Kilka kont Gemini
+
+Klucze kolejnych kont wpisz w `.env` jako `GEMINI_API_KEY_2` i `GEMINI_API_KEY_3`, a własne nazwy (opcjonalnie) jako `GEMINI_NAME`, `GEMINI_NAME_2` i `GEMINI_NAME_3`. Potem uruchom ponownie aplikację i worker. Używane konto przełączasz w ustawieniach, w części „Konto Gemini”; zużycie i limity liczą się dla każdego osobno.
+
 ## Co wychodzi na zewnątrz
 
 | Dokąd | Co | Kiedy |

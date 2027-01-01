@@ -1,6 +1,6 @@
 import type { ConceptPick, LngLat, SceneParams } from '@film/core';
 import { FACT_SOURCES, THEMES, TRAVEL_MODES, TRIP_KINDS } from '@film/core/enums';
-import { boolean, customType, date, datetime, double, index, int, json, mysqlEnum, mysqlTable, primaryKey, text, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
+import { boolean, customType, date, datetime, double, index, int, json, mysqlEnum, mysqlTable, primaryKey, text, tinyint, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
 
 /** Klucze to UUIDv7 w BINARY(16), w kodzie zwykły tekst. Czasy w UTC. Pola JSON sprawdza Zod przy zapisie. */
 
@@ -34,6 +34,8 @@ export const users = mysqlTable('users', {
   /** Modele Gemini wybrane do tekstów i do lektora; `null` = dobiera aplikacja. */
   aiText: varchar('ai_text', { length: 80 }),
   aiSpeech: varchar('ai_speech', { length: 80 }),
+  /** Numer konta Gemini (klucza z .env), z którego idą zapytania. */
+  aiAccount: tinyint('ai_account').notNull().default(1),
   createdAt: created(),
 });
 
@@ -278,6 +280,7 @@ export const aiRuns = mysqlTable('ai_runs', {
   id: id(),
   projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   purpose: varchar('purpose', { length: 40 }).notNull(),
+  account: tinyint('account').notNull().default(1),
   model: varchar('model', { length: 80 }).notNull(),
   inputTokens: int('input_tokens').notNull(),
   outputTokens: int('output_tokens').notNull(),
@@ -285,12 +288,13 @@ export const aiRuns = mysqlTable('ai_runs', {
   createdAt: created(),
 }, (t) => [index('ai_project').on(t.projectId)]);
 
-/** Dzienny limit modelu podany przez Google przy ostatniej odmowie. */
+/** Dzienny limit modelu na danym koncie Gemini, podany przez Google przy ostatniej odmowie. */
 export const aiLimits = mysqlTable('ai_limits', {
-  model: varchar('model', { length: 80 }).primaryKey(),
+  account: tinyint('account').notNull().default(1),
+  model: varchar('model', { length: 80 }).notNull(),
   daily: int('daily').notNull(),
   hitAt: datetime('hit_at', { mode: 'date', fsp: 3 }).notNull(),
-});
+}, (t) => [primaryKey({ columns: [t.account, t.model] })]);
 
 export const shareLinks = mysqlTable('share_links', {
   id: id(),

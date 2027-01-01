@@ -1,6 +1,6 @@
 import { hasGemini } from '@film/ai';
 import { arcLine, dateRange, dayMonth, type LngLat, TRAVEL_LABEL, TRAVEL_MODES, TRIP_KIND_LABEL, TRIP_KINDS } from '@film/core';
-import { facts, homeFor, legs, media, notes, people, stops, tripPeople, trips } from '@film/db';
+import { facts, homeFor, legs, media, notes, people, stops, tripPeople, trips, tripStarts } from '@film/db';
 import { and, asc, eq, ne } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 
@@ -8,7 +8,7 @@ import { addPerson, addStop, confirmFacts, dropPerson, makeFacts, removeNote, sa
 import { EditFact } from '@/components/edit-fact';
 import { MediaGrid } from '@/components/media-grid';
 import { Proposals } from '@/components/proposals';
-import { Legs, Merge, NoteForm, Stops } from '@/components/trip-parts';
+import { Legs, Merge, NoteForm, Starts, Stops } from '@/components/trip-parts';
 import { Act, ActionForm, CityField, Field } from '@/components/ui';
 import { Upload } from '@/components/upload';
 import { YearMap } from '@/components/year-map';
@@ -20,22 +20,23 @@ export default async function Trip({ params }: { params: Promise<{ id: string; t
   const { id, trip: tripId } = await params;
   const { db, user, trip, project } = await ownTrip(tripId);
   if (project.id !== id) notFound();
-  const [places, rides, who, known, texts, rows, others, { items, total }, home] = await Promise.all([
+  const [places, rides, who, known, texts, rows, others, { items, total }, home, starts] = await Promise.all([
     db.select().from(stops).where(eq(stops.tripId, tripId)).orderBy(asc(stops.position)),
     db.select().from(legs).where(eq(legs.tripId, tripId)).orderBy(asc(legs.position)),
-    db.select({ id: people.id, name: people.name }).from(tripPeople).innerJoin(people, eq(people.id, tripPeople.personId)).where(eq(tripPeople.tripId, tripId)).orderBy(asc(people.name)),
+    db.select({ id: people.id, name: people.name, startId: tripPeople.startId }).from(tripPeople).innerJoin(people, eq(people.id, tripPeople.personId)).where(eq(tripPeople.tripId, tripId)).orderBy(asc(people.name)),
     db.select({ name: people.name }).from(people).where(eq(people.userId, user.id)),
     db.select().from(notes).where(eq(notes.tripId, tripId)).orderBy(asc(notes.date), asc(notes.createdAt)),
     db.select().from(facts).where(eq(facts.tripId, tripId)).orderBy(asc(facts.key)),
     db.select({ id: trips.id, title: trips.title, start: trips.start, end: trips.end }).from(trips).where(and(eq(trips.projectId, project.id), ne(trips.state, 'rejected'))).orderBy(asc(trips.start)),
     gridItems(db, eq(media.tripId, tripId)),
     homeFor(db, user.id, trip.start),
+    db.select().from(tripStarts).where(eq(tripStarts.tripId, tripId)).orderBy(asc(tripStarts.id)),
   ]);
-  const at = (stopId: string | null) => places.find((stop) => stop.id === stopId) ?? home;
+  const at = (leg: (typeof rides)[number], stopId: string | null) => places.find((stop) => stop.id === stopId) ?? starts.find((start) => start.id === leg.startId) ?? home;
   const point = (place: { lat: number; lng: number } | null) => (place ? ([place.lng, place.lat] as LngLat) : null);
   const lines = rides.flatMap((leg) => {
     if (leg.track) return leg.line ? [leg.line] : [];
-    const [from, to] = [at(leg.fromStopId), at(leg.toStopId)];
+    const [from, to] = [at(leg, leg.fromStopId), at(leg, leg.toStopId)];
     return from && to ? [arcLine(from, to, 40)] : [];
   });
   const ai = hasGemini();
@@ -91,11 +92,12 @@ export default async function Trip({ params }: { params: Promise<{ id: string; t
           </section>
         </div>
         <div className="space-y-6">
-          {places.length > 0 ? <YearMap className="h-72" home={point(home)} trips={places.map((stop, i) => ({ id: stop.id, title: stop.name, at: point(stop), lines: i === 0 ? lines : [] }))} /> : null}
+          {places.length > 0 ? <YearMap className="h-72" home={point(home)} starts={starts.map((start) => ({ title: start.name, at: [start.lng, start.lat] }))} trips={places.map((stop, i) => ({ id: stop.id, title: stop.name, at: point(stop), lines: i === 0 ? lines : [] }))} /> : null}
           <section className="card space-y-5 p-5">
             <h2>Miejsce i transport</h2>
             <Stops tripId={tripId} stops={places.map((stop) => ({ id: stop.id, name: stop.name, when: stop.from && stop.to ? dateRange(stop.from, stop.to) : '', at: `${stop.lat},${stop.lng}` }))} />
-            {rides.length > 0 ? <div><h3 className="mb-2 text-base">Przejazdy</h3><Legs tripId={tripId} legs={rides.map((leg) => ({ id: leg.id, from: at(leg.fromStopId)?.name ?? 'Dom', to: at(leg.toStopId)?.name ?? 'Dom', mode: leg.mode, km: leg.km, track: leg.track, name: leg.name }))} /></div> : null}
+            {rides.length > 0 ? <div><h3 className="mb-2 text-base">Przejazdy</h3><Legs tripId={tripId} legs={rides.map((leg) => ({ id: leg.id, from: at(leg, leg.fromStopId)?.name ?? 'Dom', to: at(leg, leg.toStopId)?.name ?? 'Dom', mode: leg.mode, km: leg.km, track: leg.track, name: leg.name }))} /></div> : null}
+            {places.length > 0 ? <Starts tripId={tripId} home={home?.name ?? 'Dom'} starts={starts.map(({ id: each, name }) => ({ id: each, name }))} people={who} /> : null}
             <ActionForm action={addStop.bind(null, tripId)} submit={places.length > 0 ? 'Dodaj postój' : 'Zapisz miejsce'} reset className="space-y-3">
               <CityField label={places.length > 0 ? 'Nowy postój' : 'Dokąd'} />
               <Field label="Środek transportu"><select className="field" name="mode" defaultValue=""><option value="">Dobierz po odległości</option>{TRAVEL_MODES.map((mode) => <option key={mode} value={mode}>{TRAVEL_LABEL[mode]}</option>)}</select></Field>

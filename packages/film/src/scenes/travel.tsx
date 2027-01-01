@@ -14,13 +14,17 @@ export function TravelScene({ view }: { view: Travel }) {
   const frame = useCurrentFrame();
   const flight = view.mode === 'flight';
   const line = useMemo<LngLat[]>(() => (view.line && view.line.length > 1 ? view.line : arcLine(view.from, view.to)), [view]);
-  const whole = useMemo(() => fitCamera(boundsOf(line)!, width, height, 0.2, 9), [line, width, height]);
+  const joins = useMemo(() => (view.joins ?? []).map((join) => ({ ...join, line: arcLine(join.from, join.to) })), [view]);
+  const whole = useMemo(() => fitCamera(boundsOf([...line, ...joins.flatMap((join) => join.line)])!, width, height, 0.2, 9), [line, joins, width, height]);
 
   const passFrames = view.pass ? Math.round(fps * 2) : 0;
   const start = passFrames + Math.round(fps * 0.8);
   const end = frames - Math.round(fps * 1.5);
   const progress = ease(frame, start, end);
   const { line: done, at, next } = sliceLine(line, progress);
+  // Reszta grupy rusza razem z główną trasą i w tej samej chwili dojeżdża; na powrocie rozjeżdża się do siebie.
+  const rest = joins.map((join) => ({ ...join, ...sliceLine(join.line, progress), path: join.line }));
+  const leaving = joins.some((join) => join.from.lat === view.from.lat && join.from.lng === view.from.lng);
 
   // Z bliska na starcie i mecie, szeroko w środku; przy krótkich trasach kamera prawie stoi.
   const near = Math.min(Math.max(whole.zoom + 1.6, flight ? 6.2 : 7.5), 9.5);
@@ -33,13 +37,19 @@ export function TravelScene({ view }: { view: Travel }) {
     pitch: flight ? mix(35, 12, high) : 0,
     lines: [
       { coordinates: line, color: t.label, width: u * 0.3, dash: true, opacity: 0.55 },
+      ...rest.flatMap((join) => [{ coordinates: join.path, color: t.label, width: u * 0.3, dash: true, opacity: 0.55 }, { coordinates: join.line, color: t.accent2, width: u * 0.55 }]),
       { coordinates: done, color: t.accent, width: u * 0.7 },
     ],
     pins: [
+      ...rest.flatMap((join) => {
+        const own = leaving ? join.to : join.from;
+        return [{ at: (leaving ? join.path.at(-1) : join.path[0])!, ...(!leaving || progress > 0.93 ? { label: own.name } : {}), color: t.accent2, size: u * 2.1, side: own.lng < (leaving ? view.from : view.to).lng ? ('left' as const) : ('right' as const) }];
+      }),
       { at: line[0]!, label: view.from.name, color: t.accent2, size: u * 2.4 },
       { at: line.at(-1)!, ...(progress > 0.93 ? { label: view.to.name } : {}), color: t.accent, size: u * 2.4 },
     ],
     vehicle: { at, next, mode: view.mode, size: u * (flight ? 11 : 9) },
+    others: rest.map((join) => ({ at: join.at, next: join.next, mode: join.mode, size: u * (join.mode === 'flight' ? 8.5 : 7), color: t.accent2 })),
   };
 
   return (

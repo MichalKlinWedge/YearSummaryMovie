@@ -98,13 +98,24 @@ export const stops = mysqlTable('trip_stops', {
   to: date('to_date', { mode: 'string' }),
 }, (t) => [index('stops_trip').on(t.tripId, t.position)]);
 
-/** Przejazd między postojami (`null` = dom) albo ślad GPX (`track`). */
+/** Dodatkowe miejsce startu: stąd jedzie część osób, reszta wyrusza z domu. Punkt jest od razu tym, który widać w filmie. */
+export const tripStarts = mysqlTable('trip_starts', {
+  id: id(),
+  tripId: uuid('trip_id').notNull().references(() => trips.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 160 }).notNull(),
+  country: varchar('country', { length: 2 }),
+  lat: double('lat').notNull(),
+  lng: double('lng').notNull(),
+}, (t) => [index('starts_trip').on(t.tripId)]);
+
+/** Przejazd między postojami (`null` = dom, a przy `startId` tamto miejsce startu) albo ślad GPX (`track`). */
 export const legs = mysqlTable('trip_legs', {
   id: id(),
   tripId: uuid('trip_id').notNull().references(() => trips.id, { onDelete: 'cascade' }),
   position: int('position').notNull(),
   fromStopId: uuid('from_stop_id').references(() => stops.id, { onDelete: 'cascade' }),
   toStopId: uuid('to_stop_id').references(() => stops.id, { onDelete: 'cascade' }),
+  startId: uuid('start_id').references(() => tripStarts.id, { onDelete: 'cascade' }),
   mode: mysqlEnum('mode', TRAVEL_MODES).notNull(),
   km: double('km').notNull(),
   date: date('date', { mode: 'string' }),
@@ -126,6 +137,8 @@ export const people = mysqlTable('people', {
 export const tripPeople = mysqlTable('trip_people', {
   tripId: uuid('trip_id').notNull().references(() => trips.id, { onDelete: 'cascade' }),
   personId: uuid('person_id').notNull().references(() => people.id, { onDelete: 'cascade' }),
+  /** Skąd jedzie ta osoba; `null` = z domu. */
+  startId: uuid('start_id').references(() => tripStarts.id, { onDelete: 'set null' }),
 }, (t) => [primaryKey({ columns: [t.tripId, t.personId] })]);
 
 export const media = mysqlTable('media', {

@@ -4,9 +4,9 @@ import { type TravelMode, TRAVEL_LABEL, TRAVEL_MODES } from '@film/core';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-import { addNote, editLeg, editStop, mergeTrip, moveStop } from '@/actions/year';
+import { addNote, addStart, editLeg, editStop, mergeTrip, moveStop, removeStart, setPersonStart } from '@/actions/year';
 
-import { Act, ActionForm, CityField, useAct } from './ui';
+import { Act, ActionForm, CityField, Field, useAct } from './ui';
 
 export function Stops({ tripId, stops }: { tripId: string; stops: { id: string; name: string; when: string; at: string }[] }) {
   const [pending, act] = useAct();
@@ -47,6 +47,44 @@ export function Legs({ tripId, legs }: { tripId: string; legs: { id: string; fro
         </li>
       ))}
     </ul>
+  );
+}
+
+type Member = { id: string; name: string; startId: string | null };
+/** Miejsca, z których jedzie część osób; kto nie jest przypisany, rusza z domu. */
+export function Starts({ tripId, home, starts, people }: { tripId: string; home: string; starts: { id: string; name: string }[]; people: Member[] }) {
+  const [pending, act] = useAct();
+  return (
+    <div className="space-y-3">
+      <div><h3 className="text-base">Inne miejsca startu</h3><p className="hint">Gdy część osób jedzie skądinąd. Pozostali ruszają z: {home}.</p></div>
+      {starts.length > 0 ? (
+        <ul className="space-y-3">
+          {starts.map((start) => (
+            <li key={start.id} className="rounded-lg border border-line p-3">
+              <div className="flex items-center gap-2"><span className="min-w-0 flex-1 font-medium">{start.name}</span><Act className="btn btn-plain btn-icon" aria-label={`Usuń miejsce startu: ${start.name}`} run={removeStart.bind(null, tripId, start.id)} ask={`Usunąć miejsce startu „${start.name}” razem z jego przejazdami?`}>×</Act></div>
+              {people.length > 0 ? (
+                <div role="group" aria-label={`Kto jedzie z: ${start.name}`} className="mt-2 flex flex-wrap gap-1.5">
+                  {people.map((person) => {
+                    const here = person.startId === start.id;
+                    return <button key={person.id} type="button" aria-pressed={here} disabled={pending} onClick={() => act(() => setPersonStart(tripId, person.id, here ? null : start.id))} className={`btn btn-plain ${here ? 'border-ink bg-ink text-white hover:border-ink' : ''}`}>{person.name}</button>;
+                  })}
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <details>
+        <summary className="text-sm font-medium">Dodaj miejsce startu</summary>
+        <ActionForm action={addStart.bind(null, tripId)} submit="Dodaj miejsce startu" reset className="mt-3 space-y-3">
+          <CityField label="Skąd" />
+          {people.length > 0 ? (
+            <fieldset><legend className="label">Kto stamtąd jedzie</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{people.map((person) => <label key={person.id} className="flex items-center gap-2 text-sm"><input type="checkbox" name="people" value={person.id} className="h-4 w-4 accent-clay" />{person.name}</label>)}</div></fieldset>
+          ) : <p className="hint">Osoby dodasz niżej, w części „Kto był”, a potem przypiszesz je do tego miejsca.</p>}
+          <Field label="Środek transportu"><select className="field" name="mode" defaultValue=""><option value="">Dobierz po odległości</option>{TRAVEL_MODES.map((mode) => <option key={mode} value={mode}>{TRAVEL_LABEL[mode]}</option>)}</select></Field>
+        </ActionForm>
+      </details>
+    </div>
   );
 }
 

@@ -1,4 +1,4 @@
-import { arcLine, counted, dateRange, daysBetween, type LngLat, TRAVEL_LABEL, TRIP_KIND_LABEL, yearStats } from '@film/core';
+import { allLegs, arcLine, counted, dateRange, daysBetween, type LngLat, TRAVEL_LABEL, TRIP_KIND_LABEL, yearStats } from '@film/core';
 import { loadYear, media, people, tripPeople, trips } from '@film/db';
 import { VehicleIcon } from '@film/film/vehicle';
 import { and, asc, count, eq, isNull } from 'drizzle-orm';
@@ -98,7 +98,7 @@ export default async function Year({ params }: { params: Promise<{ id: string }>
         <aside className="space-y-6">
           <Upload projectId={project.id} />
           {all!.n > 0 ? <div className="flex flex-wrap gap-2"><Act run={runJob.bind(null, project.id, 'detect')}>Szukaj wyjazdów od nowa</Act>{loose!.n > 0 ? <Link className="btn btn-quiet" href={`/rok/${project.id}/zdjecia?pokaz=bez`}>Bez wyjazdu: {loose!.n}</Link> : null}</div> : null}
-          {data.trips.some((trip) => trip.stops.length > 0) ? <YearMap home={home} trips={data.trips.map((trip) => ({ id: trip.id, title: trip.title, at: trip.stops[0] ? [trip.stops[0].lng, trip.stops[0].lat] : null, lines: trip.legs.filter((leg) => !leg.track).map((leg) => arcLine(leg.from, leg.to, 40)) }))} /> : null}
+          {data.trips.some((trip) => trip.stops.length > 0) ? <YearMap home={home} trips={data.trips.map((trip) => ({ id: trip.id, title: trip.title, at: trip.stops[0] ? [trip.stops[0].lng, trip.stops[0].lat] : null, lines: allLegs(trip).filter((leg) => !leg.track).map((leg) => arcLine(leg.from, leg.to, 40)) }))} /> : null}
           <details className="card p-5" open={all!.n === 0 && data.trips.length === 0}>
             <summary className="font-display text-lg font-semibold">Dodaj wyjazd ręcznie</summary>
             <ActionForm action={addTrip.bind(null, project.id)} submit="Dodaj wyjazd" className="mt-4 space-y-4">

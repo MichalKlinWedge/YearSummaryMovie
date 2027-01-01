@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { nearestAirport } from './airports.ts';
 import { type FilmImage, type FilmStat, type FilmView, PHOTO_LAYOUTS, type Place, type ViewType } from './film.ts';
 import { countryName, counted, dateRange, dayMonth, MONTHS, monthOf } from './text.ts';
-import { type Fact, legKm, mainStop, MODE_BY, outboundLeg, pickPhotos, tripCountries, tripDays, yearAwards, type YearData, type YearLeg, type YearPhoto, yearStats, type YearTrip } from './year.ts';
+import { allLegs, type Fact, joiningLegs, legKm, mainStop, MODE_BY, outboundLeg, pickPhotos, tripCountries, tripDays, yearAwards, type YearData, type YearLeg, type YearPhoto, yearStats, type YearTrip } from './year.ts';
 
 /**
  * Scenariusz: lista scen zapisana w bazie. Scena trzyma typ, wyjazd, wybory użytkownika (`params`) i tekst lektora;
@@ -73,7 +73,7 @@ export function sceneView(scene: Pick<StoryScene, 'type' | 'tripId' | 'params'>,
   if (TRIP_SCENES.has(scene.type) && trip === undefined) return null;
   const everything = allPhotos(data);
   const stats = yearStats(data);
-  const leg = (track: boolean): YearLeg | undefined => trip?.legs.find((each) => each.id === params.legId) ?? (track ? trip?.legs.find((each) => each.track) : trip && outboundLeg(trip));
+  const leg = (track: boolean): YearLeg | undefined => (trip && allLegs(trip).find((each) => each.id === params.legId)) ?? (track ? trip?.legs.find((each) => each.track) : trip && outboundLeg(trip));
 
   switch (scene.type) {
     case 'title':
@@ -84,7 +84,8 @@ export function sceneView(scene: Pick<StoryScene, 'type' | 'tripId' | 'params'>,
       const used = leg(false);
       if (!used) return null;
       const flight = used.mode === 'flight';
-      return { type: 'travel', mode: used.mode, from: flight ? withCode(used.from) : used.from, to: flight ? withCode(used.to) : used.to, km: used.km, ...(used.date ? { date: dayMonth(used.date) } : {}), ...(used.line ? { line: used.line } : {}), pass: flight && params.pass === true };
+      const joins = joiningLegs(trip!, used).map(({ mode, from, to }) => ({ mode, from, to }));
+      return { type: 'travel', mode: used.mode, from: flight ? withCode(used.from) : used.from, to: flight ? withCode(used.to) : used.to, km: used.km, ...(used.date ? { date: dayMonth(used.date) } : {}), ...(used.line ? { line: used.line } : {}), pass: flight && params.pass === true, ...(joins.length > 0 ? { joins } : {}) };
     }
     case 'card': {
       const countries = tripCountries(trip!).filter((code) => stats.newCountries.includes(code) && data.knownCountries.length > 0);
@@ -179,7 +180,7 @@ export function plainNarration(scene: Pick<StoryScene, 'type' | 'tripId' | 'para
   switch (scene.type) {
     case 'title': return `Rok ${data.year}. ${capital(counted(stats.trips, 'wyjazd', 'wyjazdy', 'wyjazdów'))} i ${counted(stats.daysAway, 'dzień', 'dni', 'dni')} poza domem.`;
     case 'travel': {
-      const leg = trip?.legs.find((each) => each.id === scene.params.legId) ?? (trip && outboundLeg(trip));
+      const leg = trip && (allLegs(trip).find((each) => each.id === scene.params.legId) ?? outboundLeg(trip));
       return leg ? `Kierunek: ${leg.to.name}. ${capital(MODE_BY[leg.mode])}, ${counted(leg.km, 'kilometr', 'kilometry', 'kilometrów')}.` : '';
     }
     case 'card': return trip ? `${trip.title}. ${capital(dateRange(trip.start, trip.end).replace('–', ' do ').replace(/\s+/g, ' '))}.` : '';

@@ -28,7 +28,7 @@ export type BeatCut = { ms: number; effect: 'punch' | 'pan-left' | 'zoom' | 'pan
 export type FilmView =
   | { type: 'title'; heading: string; sub: string; images: FilmImage[] }
   | { type: 'chapter'; heading: string; sub?: string }
-  | { type: 'travel'; mode: TravelMode; from: Place; to: Place; km: number; date?: string; line?: LngLat[]; pass?: boolean }
+  | { type: 'travel'; mode: TravelMode; from: Place; to: Place; km: number; date?: string; line?: LngLat[]; pass?: boolean; /** Przejazdy reszty grupy z innych miejsc startu, w tym samym czasie. */ joins?: { mode: TravelMode; from: Place; to: Place }[] }
   | { type: 'card'; heading: string; sub: string; people: string[]; stats: FilmStat[]; image?: FilmImage; rank?: number; stamp?: string }
   | { type: 'photos'; layout: PhotoLayout; images: FilmImage[]; heading?: string; at?: Place }
   | { type: 'track'; heading: string; line: LngLat[]; km: number; ascentM?: number; profile?: { km: number; ele: number }[] }

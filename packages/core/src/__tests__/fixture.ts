@@ -8,7 +8,7 @@ const home: Place = { name: 'Wrocław', lat: 51.11, lng: 17.03, country: 'PL' };
 function trip(id: string, title: string, start: string, end: string, kind: TripKind, mode: TravelMode, to: Place, photos: number, extra: Partial<YearTrip> = {}): YearTrip {
   const km = Math.round(distanceKm(home, to));
   return {
-    id, title, start, end, kind, people: ['Ala', 'Olek'], notes: [], clips: [],
+    id, title, start, end, kind, people: ['Ala', 'Olek'], starts: [], notes: [], clips: [],
     stops: [{ ...to, id: `${id}-s1` }],
     legs: [
       { id: `${id}-out`, mode, km, from: home, to, date: start, track: false },

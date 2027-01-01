@@ -2,7 +2,7 @@
 
 import { factBatches } from '@film/ai';
 import { counted, type TravelMode, TRAVEL_MODES, TRIP_KINDS } from '@film/core';
-import { aiFactsOf, type Db, dataFile, enqueue, facts, films, jobs, legs, media, moveLegDates, newId, notes, people, projects, rebuildLegs, stops, tripPeople, trips } from '@film/db';
+import { aiFactsOf, type Db, dataFile, enqueue, facts, films, jobs, legs, media, moveLegDates, newId, notes, people, projects, rebuildLegs, stops, tripPeople, trips, tripStarts } from '@film/db';
 import { and, asc, countDistinct, eq, inArray, max } from 'drizzle-orm';
 import { rm } from 'node:fs/promises';
 import { redirect } from 'next/navigation';
@@ -114,6 +114,7 @@ export async function mergeTrip(tripId: string, intoId: string): Promise<Result>
       const theirs = await tx.select().from(stops).where(eq(stops.tripId, intoId)).orderBy(asc(stops.position));
       const ordered = trip.start < into.start ? [...mine, ...theirs] : [...theirs, ...mine];
       for (const [position, stop] of ordered.entries()) await tx.update(stops).set({ tripId: intoId, position }).where(eq(stops.id, stop.id));
+      await tx.update(tripStarts).set({ tripId: intoId }).where(eq(tripStarts.tripId, tripId));
       await tx.update(legs).set({ tripId: intoId }).where(eq(legs.tripId, tripId));
       await tx.update(notes).set({ tripId: intoId }).where(eq(notes.tripId, tripId));
       await tx.update(media).set({ tripId: intoId }).where(eq(media.tripId, tripId));
@@ -207,6 +208,43 @@ export async function editStop(tripId: string, stopId: string, change: { name?: 
       await db.update(stops).set({ position: at }).where(eq(stops.id, other.id));
     }
     await changedTrip(db, project.id, tripId);
+  });
+}
+/** Dodatkowe miejsce startu dla części osób. Współrzędne wpisane z ręki zaokrąglamy do ok. 1 km, żeby w filmie nie było czyjegoś adresu. */
+export async function addStart(tripId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    const place = placeFrom(form);
+    if (!place) throw new Said('Wybierz miejscowość z listy albo podaj współrzędne.');
+    const mode = text(form, 'mode') ? z.enum(TRAVEL_MODES).parse(text(form, 'mode')) : undefined;
+    const who = z.array(z.uuid()).max(100).parse(form.getAll('people'));
+    const point = (value: number) => (place.typed ? Math.round(value * 100) / 100 : value);
+    const id = newId();
+    await db.transaction(async (tx) => {
+      await tx.insert(tripStarts).values({ id, tripId, name: place.name.slice(0, 160), country: place.country, lat: point(place.lat), lng: point(place.lng) });
+      if (who.length > 0) await tx.update(tripPeople).set({ startId: id }).where(and(eq(tripPeople.tripId, tripId), inArray(tripPeople.personId, who)));
+    });
+    await changedTrip(db, project.id, tripId, { startId: id, mode });
+    return { done: 'Miejsce startu dodane.' };
+  });
+}
+export async function removeStart(tripId: string, startId: string): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    await db.delete(tripStarts).where(and(eq(tripStarts.id, startId), eq(tripStarts.tripId, tripId)));
+    await changedTrip(db, project.id, tripId);
+  });
+}
+/** Skąd jedzie osoba; `null` = z domu. */
+export async function setPersonStart(tripId: string, personId: string, startId: string | null): Promise<Result> {
+  return act(async () => {
+    const { db, project } = await ownTrip(tripId);
+    if (startId !== null) {
+      const [start] = await db.select({ id: tripStarts.id }).from(tripStarts).where(and(eq(tripStarts.id, startId), eq(tripStarts.tripId, tripId)));
+      if (!start) throw new Said('Nie ma takiego miejsca startu.');
+    }
+    await db.update(tripPeople).set({ startId }).where(and(eq(tripPeople.tripId, tripId), eq(tripPeople.personId, personId)));
+    await recount(db, project.id);
   });
 }
 export async function editLeg(tripId: string, legId: string, change: { mode?: TravelMode; km?: number; name?: string; remove?: true }): Promise<Result> {

@@ -13,6 +13,8 @@ export const TRIP_KIND_LABEL: Record<TripKind, string> = { gory: 'Góry', morze:
 export type YearPhoto = FilmImage & { local: string; score: number; description?: string };
 export type YearClip = { id: string; url: string; seconds: number; local: string; caption?: string };
 export type YearLeg = { id: string; mode: TravelMode; km: number; from: Place; to: Place; date?: string; line?: LngLat[]; name?: string; ascentM?: number; profile?: { km: number; ele: number }[]; track: boolean };
+/** Dodatkowe miejsce startu z osobami, które stamtąd jadą. Ich przejazdy nie wchodzą do kilometrów i lotów wyjazdu: te liczą się trasą z domu. */
+export type YearStart = { id: string; place: Place; people: string[]; legs: YearLeg[] };
 export type YearTrip = {
   id: string;
   title: string;
@@ -23,6 +25,7 @@ export type YearTrip = {
   weight?: number;
   stops: (Place & { id: string })[];
   legs: YearLeg[];
+  starts: YearStart[];
   people: string[];
   notes: { id: string; date?: string; text: string }[];
   photos: YearPhoto[];
@@ -46,6 +49,18 @@ export const farthest = (trip: YearTrip, home: Place) => [...trip.stops].sort((a
 export const mainStop = (trip: YearTrip, home: Place): Place => farthest(trip, home) ?? home;
 /** Przejazd z domu na miejsce: pierwszy odcinek wyjazdu, który nie jest śladem GPX. */
 export const outboundLeg = (trip: YearTrip) => trip.legs.find((leg) => !leg.track);
+/** Wszystkie przejazdy, także z innych miejsc startu. */
+export const allLegs = (trip: YearTrip) => [...trip.legs, ...trip.starts.flatMap((start) => start.legs)];
+
+/** Przejazdy z innych miejsc startu, które dzieją się razem z `leg`: dojazdy do tego samego postoju albo powroty z niego. */
+export function joiningLegs(trip: YearTrip, leg: YearLeg): YearLeg[] {
+  const main = trip.legs.filter((each) => !each.track);
+  const same = (a: Place, b: Place) => a.lat === b.lat && a.lng === b.lng;
+  const others = trip.starts.flatMap((start) => start.legs.map((each) => ({ each, out: same(each.from, start.place) })));
+  if (leg.id === main[0]?.id) return others.filter(({ each, out }) => out && same(each.to, leg.to)).map(({ each }) => each);
+  if (leg.id === main.at(-1)?.id) return others.filter(({ each, out }) => !out && same(each.from, leg.from)).map(({ each }) => each);
+  return [];
+}
 
 export type YearStats = { trips: number; daysAway: number; nights: number; km: number; flightKm: number; flights: number; countries: string[]; newCountries: string[]; photos: number; earth: number; ascentM: number; walkKm: number };
 
@@ -120,6 +135,10 @@ export function computedFacts(data: YearData): NewFact[] {
     if (trip.stops.length > 0) add('miejsca', `Miejsca: ${[...new Set(trip.stops.map((stop) => (stop.country ? `${stop.name} (${countryName(stop.country)})` : stop.name)))].join(', ')}.`);
     const out = outboundLeg(trip);
     if (out) add('dojazd', `Dojazd: ${out.from.name} – ${out.to.name}, ${MODE_BY[out.mode]}, ${formatNumber(out.km)} km.`, out.km, 'km');
+    for (const start of trip.starts) {
+      const way = start.legs[0];
+      if (way) add(`start:${start.id}`, `Inne miejsce startu${start.people.length > 0 ? ` (${start.people.join(', ')})` : ''}: ${way.from.name} – ${way.to.name}, ${MODE_BY[way.mode]}, ${formatNumber(way.km)} km.`, way.km, 'km');
+    }
     const km = legKm(trip);
     if (km > 0) add('km', `Cała trasa wyjazdu: ${formatNumber(Math.round(km))} km.`, Math.round(km), 'km');
     if (trip.people.length > 0) add('ludzie', `Uczestnicy: ${trip.people.join(', ')}.`);

@@ -1,5 +1,5 @@
 import { hasGemini, VOICES } from '@film/ai';
-import { checkNarration, factsOf, filmFrames, FPS, onlyTrips, outboundLeg, sceneChoices, sceneFacts, TRAVEL_LABEL } from '@film/core';
+import { allLegs, checkNarration, factsOf, filmFrames, FPS, onlyTrips, outboundLeg, sceneChoices, sceneFacts, TRAVEL_LABEL } from '@film/core';
 import { activity, filmVersions, loadFacts, loadFilm, loadYear, missingWith, renders, shareLinks } from '@film/db';
 import { and, desc, eq, gt, inArray } from 'drizzle-orm';
 import type { Metadata } from 'next';
@@ -51,7 +51,7 @@ export default async function FilmPage({ params }: Props) {
         })}
         trips={data.trips.map((trip) => ({
           id: trip.id, title: trip.title, photos: trip.photos.map((photo) => ({ id: photo.id, thumb: photo.url.replace('film.jpg', 'thumb.jpg') })), clips: trip.clips.map((clip) => ({ id: clip.id, seconds: clip.seconds })),
-          legs: trip.legs.map((leg) => ({ id: leg.id, track: leg.track, label: leg.track ? (leg.name ?? 'Ślad') : `${leg.from.name} → ${leg.to.name} (${TRAVEL_LABEL[leg.mode]})`, first: outboundLeg(trip)?.id === leg.id })),
+          legs: allLegs(trip).map((leg) => ({ id: leg.id, track: leg.track, label: leg.track ? (leg.name ?? 'Ślad') : `${leg.from.name} → ${leg.to.name} (${TRAVEL_LABEL[leg.mode]})`, first: outboundLeg(trip)?.id === leg.id })),
         }))}
       />
       <Renders filmId={film.id} items={files.map(({ render, number }) => ({ id: render.id, number, quality: render.quality, state: render.state, progress: render.progress, step: render.step, error: render.error, bytes: render.bytes, seconds: render.seconds, when: render.createdAt.toISOString(), sharedUntil: shared.find((link) => link.renderId === render.id)?.until.toISOString() ?? null }))} missingVoice={missingVoice.length} errors={story.filter((scene) => !dropped.includes(scene.key) && scene.type !== 'about' && checkNarration(scene.text, sceneFacts(scene, facts), extra).some((issue) => issue.level === 'error')).length} />

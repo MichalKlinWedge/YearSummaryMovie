@@ -98,6 +98,31 @@ describe('rok', () => {
   });
 });
 
+describe('inne miejsca startu', () => {
+  const krakow = { name: 'Kraków', lat: 50.06, lng: 19.94, country: 'PL' };
+  const tatry = sample.trips.find((trip) => trip.id === 'tatry')!;
+  const stop = tatry.stops[0]!;
+  const starts = [{ id: 'k', place: krakow, people: ['Olek'], legs: [
+    { id: 'k-out', mode: 'bus' as const, km: 84, from: krakow, to: stop, track: false },
+    { id: 'k-back', mode: 'bus' as const, km: 84, from: stop, to: krakow, track: false },
+  ] }];
+  const data = { ...sample, trips: sample.trips.map((trip) => (trip === tatry ? { ...trip, starts } : trip)) };
+  const travel = (legId?: string) => sceneView({ type: 'travel', tripId: 'tatry', params: legId ? { legId } : {} }, data);
+
+  it('dojeżdżają na mapie razem z główną trasą, a na powrocie się rozjeżdżają', () => {
+    expect(travel()).toMatchObject({ from: { name: 'Wrocław' }, joins: [{ mode: 'bus', from: { name: 'Kraków' }, to: { name: 'Zakopane' } }] });
+    expect(travel('tatry-back')).toMatchObject({ to: { name: 'Wrocław' }, joins: [{ from: { name: 'Zakopane' }, to: { name: 'Kraków' } }] });
+    expect(travel('k-out')).toMatchObject({ from: { name: 'Kraków' }, km: 84 });
+    expect(travel('k-out')).not.toHaveProperty('joins');
+    expect(sceneView({ type: 'travel', tripId: 'maroko', params: {} }, data)).not.toHaveProperty('joins');
+  });
+
+  it('dają fakt, ale nie dokładają kilometrów do roku', () => {
+    expect(computedFacts(data).find((fact) => fact.key === 'wyjazd:tatry:start:k')?.text).toBe('Inne miejsce startu (Olek): Kraków – Zakopane, autobusem, 84 km.');
+    expect(yearStats(data)).toEqual(yearStats(sample));
+  });
+});
+
 describe('kontrola lektora', () => {
   const facts = [{ text: 'Dojazd: Wrocław – Marrakesz, samolotem, 2 824 km.', value: 2824 }, { text: 'Maroko: 28 kwietnia – 6 maja 2026, 9 dni.', value: 9 }];
   it('czyta liczby po polsku', () => expect(numbersIn('2 824 km, 12,4 i 2026')).toEqual([2824, 12.4, 2026]));

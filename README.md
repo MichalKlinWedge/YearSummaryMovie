@@ -4,7 +4,7 @@ Aplikacja webowa, która z rocznych zdjęć, klipów, śladów GPX i notatek sk�
 
 ## Co robi
 
-- **Znajduje wyjazdy** po dacie i miejscu zdjęć: noclegi, trasę, środek transportu. Ty je potwierdzasz, poprawiasz, łączysz albo dzielisz.
+- **Znajduje wyjazdy** po dacie i miejscu zdjęć: noclegi, trasę, środek transportu. Ty je potwierdzasz, poprawiasz, łączysz albo dzielisz. Gdy część osób jedzie z innego miasta, dodajesz ich miejsce startu; kilometry i loty roku liczą się trasą z domu.
 - **Przyjmuje** pojedyncze pliki, całe foldery, ZIP z Google Takeout, klipy, GPX i plik roku z Expedition Plannera.
 - **Dobiera sposób opowieści** do materiału: kronika, rok w liczbach, atlas i inne.
 - **Robi kilka wersji filmu.** Każda to nazwany scenariusz z własnymi wyjazdami, tekstami, lektorem, muzyką i ustawieniami. „Zapisz jako nowy” tworzy z niego kolejny, a poprzedni zostaje bez zmian. Do każdego wybierasz wyjazdy, także jednym kliknięciem w osobę albo środek transportu; liczby i teksty dotyczą tylko wybranych.

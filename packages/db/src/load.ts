@@ -1,9 +1,9 @@
-import { computedFacts, type Fact, type FilmMusic, type FilmProps, type FilmScene, homeOn, type LngLat, MAP_BASE, onlyTrips, type Place, sceneMs, sceneView, beatView, type StoryScene, type ViewType, type YearData, type YearTrip } from '@film/core';
+import { computedFacts, type Fact, type FilmMusic, type FilmProps, type FilmScene, homeOn, type LngLat, MAP_BASE, onlyTrips, type Place, sceneMs, sceneView, beatView, type StoryScene, type ViewType, type YearData, type YearLeg, type YearTrip } from '@film/core';
 import { and, asc, eq, inArray, like, notInArray, or, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 
 import type { Db } from './client.ts';
-import { facts, films, homes, legs, media, mediaAnalysis, narrations, newId, notes, people, projects, scenes, stops, tripPeople, trips } from './schema.ts';
+import { facts, films, homes, legs, media, mediaAnalysis, narrations, newId, notes, people, projects, scenes, stops, tripPeople, trips, tripStarts } from './schema.ts';
 
 /** Adresy plików: web daje własne API, worker lokalny serwer plików. */
 export type Urls = { media: (item: { id: string; dir: string; type: 'photo' | 'video' }) => string; file: (path: string) => string };
@@ -20,12 +20,13 @@ export async function loadYear(db: Db, projectId: string, urls: Urls, states: re
   ]);
   const ids = tripRows.map((trip) => trip.id);
   const none = ids.length === 0;
-  const [stopRows, legRows, peopleRows, noteRows, mediaRows] = none ? [[], [], [], [], []] as never : await Promise.all([
+  const [stopRows, legRows, peopleRows, noteRows, mediaRows, startRows] = none ? [[], [], [], [], [], []] as never : await Promise.all([
     db.select().from(stops).where(inArray(stops.tripId, ids)).orderBy(asc(stops.position)),
     db.select().from(legs).where(inArray(legs.tripId, ids)).orderBy(asc(legs.position)),
-    db.select({ tripId: tripPeople.tripId, name: people.name }).from(tripPeople).innerJoin(people, eq(people.id, tripPeople.personId)).where(and(inArray(tripPeople.tripId, ids), eq(people.consent, true))).orderBy(asc(people.name)),
+    db.select({ tripId: tripPeople.tripId, name: people.name, startId: tripPeople.startId }).from(tripPeople).innerJoin(people, eq(people.id, tripPeople.personId)).where(and(inArray(tripPeople.tripId, ids), eq(people.consent, true))).orderBy(asc(people.name)),
     db.select().from(notes).where(inArray(notes.tripId, ids)).orderBy(asc(notes.date), asc(notes.createdAt)),
     db.select({ item: media, description: mediaAnalysis.description }).from(media).leftJoin(mediaAnalysis, eq(mediaAnalysis.mediaId, media.id)).where(and(inArray(media.tripId, ids), eq(media.state, 'ready'), eq(media.hidden, false))).orderBy(asc(media.takenAt)),
+    db.select().from(tripStarts).where(inArray(tripStarts.tripId, ids)).orderBy(asc(tripStarts.id)),
   ]);
 
   const periods = homeRows.map((home) => ({ name: home.name, lat: home.shownLat, lng: home.shownLng, from: home.from, to: home.to, country: home.country }));
@@ -37,17 +38,25 @@ export async function loadYear(db: Db, projectId: string, urls: Urls, states: re
   const list = tripRows.map((trip): YearTrip => {
     const home = homeAt(trip.start);
     const places = stopRows.filter((stop) => stop.tripId === trip.id).map((stop) => ({ id: stop.id, name: stop.name, lat: stop.lat, lng: stop.lng, ...(stop.country ? { country: stop.country } : {}) }));
-    const place = (id: string | null): Place => places.find((each) => each.id === id) ?? home;
+    const mineLegs = legRows.filter((leg) => leg.tripId === trip.id);
+    const toLeg = (leg: (typeof legRows)[number], origin: Place): YearLeg => {
+      const place = (id: string | null): Place => places.find((each) => each.id === id) ?? origin;
+      return {
+        id: leg.id, mode: leg.mode, km: leg.km, track: leg.track,
+        from: leg.track ? (places[0] ?? origin) : place(leg.fromStopId), to: leg.track ? (places[0] ?? origin) : place(leg.toStopId),
+        ...(leg.date ? { date: leg.date } : {}), ...(leg.line ? { line: leg.line as LngLat[] } : {}), ...(leg.name ? { name: leg.name } : {}), ...(leg.ascentM ? { ascentM: leg.ascentM } : {}), ...(leg.profile ? { profile: leg.profile } : {}),
+      };
+    };
     const mine = mediaRows.filter(({ item }) => item.tripId === trip.id);
     return {
       id: trip.id, title: trip.title, start: trip.start, end: trip.end, kind: trip.kind,
       ...(trip.rating === null ? {} : { rating: trip.rating }), ...(trip.weight === null ? {} : { weight: trip.weight }),
       stops: places,
-      legs: legRows.filter((leg) => leg.tripId === trip.id).map((leg) => ({
-        id: leg.id, mode: leg.mode, km: leg.km, track: leg.track,
-        from: leg.track ? (places[0] ?? home) : place(leg.fromStopId), to: leg.track ? (places[0] ?? home) : place(leg.toStopId),
-        ...(leg.date ? { date: leg.date } : {}), ...(leg.line ? { line: leg.line as LngLat[] } : {}), ...(leg.name ? { name: leg.name } : {}), ...(leg.ascentM ? { ascentM: leg.ascentM } : {}), ...(leg.profile ? { profile: leg.profile } : {}),
-      })),
+      legs: mineLegs.filter((leg) => leg.startId === null).map((leg) => toLeg(leg, home)),
+      starts: startRows.filter((start) => start.tripId === trip.id).map((start) => {
+        const origin: Place = { name: start.name, lat: start.lat, lng: start.lng, ...(start.country ? { country: start.country } : {}) };
+        return { id: start.id, place: origin, people: peopleRows.filter((person) => person.startId === start.id).map((person) => person.name), legs: mineLegs.filter((leg) => leg.startId === start.id).map((leg) => toLeg(leg, origin)) };
+      }),
       people: peopleRows.filter((person) => person.tripId === trip.id).map((person) => person.name),
       notes: noteRows.filter((note) => note.tripId === trip.id).map((note) => ({ id: note.id, text: note.question ? `${note.question} ${note.text}` : note.text, ...(note.date ? { date: note.date } : {}) })),
       photos: mine.filter(({ item }) => item.type === 'photo').map(({ item, description }) => ({ id: item.id, url: urls.media(item), width: item.width ?? 1600, height: item.height ?? 1200, local: item.takenLocal ?? `${trip.start}T12:00:00`, score: item.score + (item.favorite ? 1 : 0), ...(item.caption ? { caption: item.caption } : {}), ...(description ? { description } : {}) })),

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { activity, addMedia, aiFactsOf, claim, connect, copyFilm, dataFile, type Db, enqueue, facts, fail, FatalError, films, finish, freeFilmName, homes, jobs, legs, loadFacts, loadFilm, loadStory, loadYear, media, missingWith, moveLegDates, narrationHash, narrations, newId, notes, openDb, projects, proposeFacts, rebuildLegs, refreshFacts, saveTemp, scenes, stops, trips, users } from '../index.ts';
+import { activity, addMedia, aiFactsOf, claim, connect, copyFilm, dataFile, type Db, enqueue, facts, fail, FatalError, films, finish, freeFilmName, homes, jobs, legs, loadFacts, loadFilm, loadStory, loadYear, media, missingWith, moveLegDates, narrationHash, narrations, newId, notes, openDb, projects, proposeFacts, rebuildLegs, refreshFacts, saveTemp, people, scenes, stops, tripPeople, trips, tripStarts, users } from '../index.ts';
 
 let db: Db;
 const [userId, projectId] = [newId(), newId()];
@@ -137,6 +137,43 @@ describe('przejazdy po zmianie miejsca', () => {
     await db.insert(stops).values({ id: b, tripId, position: 1, name: 'Kraków', country: 'PL', lat: 50.06, lng: 19.94 });
     await rebuildLegs(db, tripId, { stopId: b, mode: 'bus' });
     expect((await rides()).map((leg) => leg.mode)).toEqual(['train', 'bus', 'bus']);
+    await db.delete(projects).where(eq(projects.id, id));
+  });
+});
+
+describe('inne miejsca startu', () => {
+  it('mają własny dojazd i powrót, a trasa z domu się nie zmienia', async () => {
+    const [id, tripId, a, b, startId, ala, olek] = [newId(), newId(), newId(), newId(), newId(), newId(), newId()];
+    await db.insert(projects).values({ id, userId, year: 2021, title: 'Starty', settings: {} });
+    await db.insert(trips).values({ id: tripId, projectId: id, title: 'Tatry', start: '2021-07-02', end: '2021-07-05', state: 'confirmed', source: 'user' });
+    await db.insert(stops).values({ id: a, tripId, position: 0, name: 'Zakopane', country: 'PL', lat: 49.3, lng: 19.95 });
+    await db.insert(people).values([{ id: ala, userId, name: 'Ala' }, { id: olek, userId, name: 'Olek' }]);
+    await rebuildLegs(db, tripId);
+    const rides = async () => db.select({ start: legs.startId, from: legs.fromStopId, to: legs.toStopId, mode: legs.mode, km: legs.km, date: legs.date }).from(legs).where(eq(legs.tripId, tripId)).orderBy(legs.position);
+    const before = await rides();
+
+    await db.insert(tripStarts).values({ id: startId, tripId, name: 'Kraków', country: 'PL', lat: 50.06, lng: 19.94 });
+    await db.insert(tripPeople).values([{ tripId, personId: ala }, { tripId, personId: olek, startId }]);
+    await rebuildLegs(db, tripId, { startId, mode: 'bus' });
+    const after = await rides();
+    expect(after.slice(0, 2)).toEqual(before);
+    expect(after.slice(2).map(({ km: _, ...leg }) => leg)).toEqual([{ start: startId, from: null, to: a, mode: 'bus', date: '2021-07-02' }, { start: startId, from: a, to: null, mode: 'bus', date: '2021-07-05' }]);
+
+    // Własne kilometry zostają, a po dołożeniu postoju powrót rusza z niego tym samym środkiem transportu.
+    await db.update(legs).set({ km: 101 }).where(eq(legs.id, (await db.select().from(legs).where(eq(legs.startId, startId)).orderBy(legs.position))[0]!.id));
+    await db.insert(stops).values({ id: b, tripId, position: 1, name: 'Krynica', country: 'PL', lat: 49.42, lng: 20.96 });
+    await rebuildLegs(db, tripId, { stopId: b, mode: 'train' });
+    expect((await rides()).map(({ start, from, to, mode }) => [start, from, to, mode])).toEqual([[null, null, a, 'car'], [null, a, b, 'train'], [null, b, null, 'train'], [startId, null, a, 'bus'], [startId, b, null, 'bus']]);
+    expect((await rides())[3]!.km).toBe(101);
+
+    const year = await loadYear(db, id, urls);
+    expect(year.trips[0]!.legs).toHaveLength(3);
+    expect(year.trips[0]!.starts).toMatchObject([{ place: { name: 'Kraków' }, people: ['Olek'], legs: [{ from: { name: 'Kraków' }, to: { name: 'Zakopane' } }, { from: { name: 'Krynica' }, to: { name: 'Kraków' } }] }]);
+
+    // Usunięcie miejsca zabiera jego przejazdy, a osoba zostaje i znów jedzie z domu.
+    await db.delete(tripStarts).where(eq(tripStarts.id, startId));
+    expect(await rides()).toHaveLength(3);
+    expect((await db.select().from(tripPeople).where(eq(tripPeople.tripId, tripId))).map((each) => each.startId)).toEqual([null, null]);
     await db.delete(projects).where(eq(projects.id, id));
   });
 });

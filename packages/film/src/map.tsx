@@ -17,6 +17,7 @@ import { Vehicle } from './vehicle.tsx';
 
 export type MapLine = { coordinates: LngLat[]; color: string; width: number; dash?: boolean; opacity?: number };
 export type MapPin = { at: LngLat; label?: string; color: string; size: number; side?: 'left' | 'right' };
+export type MapVehicle = { at: LngLat; next: LngLat; mode: TravelMode; size: number; color?: string };
 export type MapState = {
   center: LngLat;
   zoom: number;
@@ -25,11 +26,14 @@ export type MapState = {
   lines?: MapLine[];
   pins?: MapPin[];
   /** Pojazd w punkcie `at`, obrócony w stronę `next`. */
-  vehicle?: { at: LngLat; next: LngLat; mode: TravelMode; size: number };
+  vehicle?: MapVehicle;
+  /** Pojazdy reszty grupy. */
+  others?: MapVehicle[];
   /** Kraje do pokolorowania: kod ISO → krycie. */
   countries?: Record<string, number>;
 };
 
+const vehiclesOf = (state: MapState) => [...(state.others ?? []), ...(state.vehicle ? [state.vehicle] : [])];
 const EMPTY = { type: 'FeatureCollection', features: [] } as const;
 let workerReady = false;
 
@@ -116,7 +120,7 @@ export function FilmMap({ state, labels = true }: { state: MapState; labels?: bo
       finish();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [map, state.center[0], state.center[1], state.zoom, state.pitch, state.bearing, lines, countries, JSON.stringify(state.pins ?? []), state.vehicle?.at[0], state.vehicle?.at[1]]);
+  }, [map, state.center[0], state.center[1], state.zoom, state.pitch, state.bearing, lines, countries, JSON.stringify(state.pins ?? []), state.vehicle?.at[0], state.vehicle?.at[1], JSON.stringify(state.others ?? [])]);
 
   return (
     <AbsoluteFill style={{ background: t.space }}>
@@ -130,11 +134,11 @@ export function FilmMap({ state, labels = true }: { state: MapState; labels?: bo
             ) : null}
           </div>
         ))}
-        {state.vehicle ? (
-          <div data-vehicle style={{ position: 'absolute', left: 0, top: 0 }}>
-            <Vehicle mode={state.vehicle.mode} size={state.vehicle.size} color={t.accent} />
+        {vehiclesOf(state).map((vehicle, index) => (
+          <div key={index} data-vehicle={index} style={{ position: 'absolute', left: 0, top: 0 }}>
+            <Vehicle mode={vehicle.mode} size={vehicle.size} color={vehicle.color ?? t.accent} />
           </div>
-        ) : null}
+        ))}
       </div>
       <div style={{ position: 'absolute', right: u * 1.2, bottom: u * 0.8, font: `400 ${u * 1.35}px ${t.body}`, color: t.label, background: t.halo, padding: `${u * 0.2}px ${u * 0.7}px`, borderRadius: u * 0.4 }}>{MAP_CREDIT}</div>
     </AbsoluteFill>
@@ -153,14 +157,15 @@ function place(map: maplibre.Map, root: HTMLDivElement | null, state: MapState) 
     const back = map.unproject(at);
     element.style.opacity = Math.abs(back.lat - pin.at[1]) + Math.abs((((back.lng - pin.at[0]) % 360) + 540) % 360 - 180) < 1 ? '1' : '0';
   }
-  const vehicle = root.querySelector<HTMLElement>('[data-vehicle]');
-  if (vehicle !== null && state.vehicle) {
-    const at = map.project(state.vehicle.at);
-    const next = map.project(state.vehicle.next);
+  for (const [index, vehicle] of vehiclesOf(state).entries()) {
+    const element = root.querySelector<HTMLElement>(`[data-vehicle="${index}"]`);
+    if (element === null) continue;
+    const at = map.project(vehicle.at);
+    const next = map.project(vehicle.next);
     const moved = Math.hypot(next.x - at.x, next.y - at.y) > 0.01;
-    const angle = moved ? (Math.atan2(next.y - at.y, next.x - at.x) * 180) / Math.PI : Number(vehicle.dataset.angle ?? 0);
-    vehicle.dataset.angle = String(angle);
+    const angle = moved ? (Math.atan2(next.y - at.y, next.x - at.x) * 180) / Math.PI : Number(element.dataset.angle ?? 0);
+    element.dataset.angle = String(angle);
     // Samolot widać z góry i obraca się z kursem; pojazdy z boku tylko odwracają się w lewo albo w prawo.
-    vehicle.style.transform = `translate(${at.x}px, ${at.y}px) ${state.vehicle.mode === 'flight' ? `rotate(${angle}deg)` : Math.abs(angle) > 90 ? 'scaleX(-1)' : ''}`;
+    element.style.transform = `translate(${at.x}px, ${at.y}px) ${vehicle.mode === 'flight' ? `rotate(${angle}deg)` : Math.abs(angle) > 90 ? 'scaleX(-1)' : ''}`;
   }
 }

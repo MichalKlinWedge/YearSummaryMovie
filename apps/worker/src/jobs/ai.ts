@@ -1,7 +1,7 @@
-import { describePhotos, PHOTO_BATCH, proposeConcepts, speak, writeCaptions, writeScript } from '@film/ai';
+import { composeFacts, describePhotos, PHOTO_BATCH, proposeConcepts, speak, writeCaptions, writeScript } from '@film/ai';
 import { conceptPicks, factsOf, onlyTrips, plainNarration, sceneMs, sceneView, type Tone } from '@film/core';
-import { dataFile, FatalError, films, loadFacts, loadStory, loadYear, media, mediaAnalysis, narrationHash, narrations, projects, scenes } from '@film/db';
-import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { dataFile, facts, FatalError, films, loadFacts, loadStory, loadYear, media, mediaAnalysis, narrationHash, narrations, projects, proposeFacts, scenes } from '@film/db';
+import { and, desc, eq, isNotNull, isNull, ne } from 'drizzle-orm';
 import { mkdir, writeFile } from 'node:fs/promises';
 
 import type { Context } from '../context.ts';
@@ -42,6 +42,21 @@ export async function conceptsJob(context: Context): Promise<void> {
   await db.update(projects).set({ concepts: { picks, ai: ai !== null } }).where(eq(projects.id, job.projectId));
 }
 
+/** Propozycje faktów jednego wyjazdu z jego notatek i miejsc. Do lektora trafią dopiero po zatwierdzeniu. */
+export async function factsJob(context: Context): Promise<void> {
+  const { db, job, urls, progress } = context;
+  const ai = context.ai('fakty');
+  if (!ai) throw new FatalError(NO_KEY);
+  const trip = (await loadYear(db, job.projectId, urls)).trips.find((each) => each.id === job.data.tripId);
+  if (!trip) return;
+  await progress(0.2, trip.title);
+  // Zatwierdzonych nie powtarzamy, a odrzuconych nie proponujemy drugi raz.
+  const settled = await db.select({ text: facts.text }).from(facts).where(and(eq(facts.tripId, trip.id), eq(facts.source, 'ai'), ne(facts.state, 'proposed')));
+  const found = await composeFacts(ai, trip, settled.map((fact) => fact.text));
+  if (found.length === 0) throw new FatalError(`${trip.title}: AI nie ma nowych faktów. Dopisz coś w notatkach.`);
+  await proposeFacts(db, job.projectId, trip.id, found);
+}
+
 /** Teksty scen: wszystkich niezatwierdzonych albo wskazanych (`keys`). Bez klucza proste zdania z faktów. */
 export async function scriptJob(context: Context): Promise<void> {
   const { db, job, urls, progress } = context;
@@ -49,7 +64,7 @@ export async function scriptJob(context: Context): Promise<void> {
   const [film] = await db.select().from(films).where(eq(films.id, filmId));
   if (!film) return;
   const data = onlyTrips(await loadYear(db, film.projectId, urls), film.tripIds);
-  const [facts, story] = [factsOf(await loadFacts(db, film.projectId), data), await loadStory(db, filmId)];
+  const [known, story] = [factsOf(await loadFacts(db, film.projectId), data), await loadStory(db, filmId)];
   const ai = context.ai('scenariusz');
   await progress(0.2, ai ? 'AI pisze teksty' : 'Teksty z faktów');
 
@@ -66,7 +81,7 @@ export async function scriptJob(context: Context): Promise<void> {
     return view ? [{ ...scene, ms: sceneMs(view, ''), locked: scene.locked || (keys !== undefined && !keys.includes(scene.key)) }] : [];
   });
   const texts = ai
-    ? await writeScript(ai, { scenes: live, facts, data, tone: film.tone as Tone, title: film.title })
+    ? await writeScript(ai, { scenes: live, facts: known, data, tone: film.tone as Tone, title: film.title })
     : live.filter((scene) => !scene.locked).map((scene) => ({ key: scene.key, text: plainNarration(scene, data), factIds: [] as string[] }));
   for (const each of texts) await db.update(scenes).set({ text: each.text, factIds: each.factIds }).where(and(eq(scenes.id, each.key), eq(scenes.locked, false)));
 }

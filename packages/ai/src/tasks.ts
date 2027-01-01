@@ -1,9 +1,9 @@
-import { checkNarration, type ConceptPick, CONCEPT_LABEL, conceptPicks, CONCEPTS, countryName, type Fact, plainNarration, sceneFacts, SCENE_LABEL, type StoryScene, type TextIssue, type Tone, TONE_LABEL, tripCountries, tripDays, TRIP_KIND_LABEL, type YearData, yearStats } from '@film/core';
+import { checkNarration, type ConceptPick, CONCEPT_LABEL, conceptPicks, CONCEPTS, countryName, type Fact, plainNarration, sceneFacts, SCENE_LABEL, type StoryScene, type TextIssue, type Tone, TONE_LABEL, tripCountries, tripDays, TRIP_KIND_LABEL, type YearData, yearStats, type YearTrip } from '@film/core';
 import { z } from 'zod';
 
 import { type AiConfig, AiError, askJson, type Picture } from './gemini.ts';
 
-/** Zadania AI: ocena zdjęć, wybór koncepcji, teksty lektora i podpisy do shorta. */
+/** Zadania AI: ocena zdjęć, wybór koncepcji, fakty z notatek i miejsc, teksty lektora i podpisy do shorta. */
 
 const PhotoNotes = z.object({ photos: z.array(z.object({ index: z.number().int(), description: z.string().max(300), quality: z.number().min(0).max(1), useful: z.boolean() })) });
 export const PHOTO_BATCH = 8;
@@ -35,6 +35,46 @@ export async function proposeConcepts(config: AiConfig, data: YearData): Promise
   const picks = answer.concepts.filter((pick, i, all) => all.findIndex((each) => each.id === pick.id) === i).map((pick) => ({ ...pick, highlights: pick.highlights.filter((id) => known.has(id)) }));
   // Za mało różnych propozycji: resztę dokładają reguły.
   return [...picks, ...fallback.filter((pick) => !picks.some((each) => each.id === pick.id))].slice(0, 3);
+}
+
+const TripFacts = z.object({ facts: z.array(z.object({ source: z.string(), text: z.string().min(1).max(500) })).max(80) });
+
+/**
+ * Propozycje faktów o wyjeździe: luźne notatki ubrane w zdania i pewna wiedza o odwiedzonych miejscach.
+ * Każda ma `sourceId` notatki albo postoju. Zdanie z notatki z liczbą, której nikt nie podał, odpada.
+ */
+export async function composeFacts(config: AiConfig, trip: YearTrip, known: readonly string[] = []): Promise<{ sourceId: string; text: string }[]> {
+  // Krótkie znaczniki zamiast UUID: model ich nie przekręci.
+  const sources = new Map<string, { id: string; note?: string }>([
+    ...trip.notes.map((note, i) => [`n${i + 1}`, { id: note.id, note: `${note.date ?? ''} ${note.text}` }] as const),
+    ...trip.stops.map((stop, i) => [`m${i + 1}`, { id: stop.id }] as const),
+  ]);
+  const answer = await askJson(config, TripFacts, 'Przygotowujesz fakty, z których powstanie tekst lektora do rodzinnego filmu z podróży.', [
+    'Notatki to luźne uwagi: skróty, hasła, literówki. Ułóż z nich i z odwiedzonych miejsc krótkie fakty po polsku. source: id notatki albo miejsca, z którego pochodzi fakt.',
+    'Fakty z notatek (source n…):',
+    '- każda notatka daje 1–3 fakty, po jednym na osobną myśl; żadnej nie pomijaj, chyba że nic nie mówi o wyjeździe;',
+    '- każdy to 1–2 ładne, pełne zdania w czasie przeszłym i pierwszej osobie liczby mnogiej, żywe i naturalne, bez patosu i frazesów;',
+    '- popraw literówki i rozwiń skróty, a zachowaj wszystkie konkrety i humor: nazwy, liczby, imiona, kto co zrobił;',
+    '- nie dopisuj niczego, czego w notatce nie ma: zdarzeń, przyczyn, emocji, pogody ani liczb. Gdy coś jest niejasne, zostań przy słowach notatki.',
+    'Fakty o miejscach (source m…):',
+    '- 2–4 na cały wyjazd, każdy to jedno zdanie w czasie teraźniejszym: z czego miejsce jest znane, przyroda, historia, kuchnia, zwyczaje;',
+    '- najpierw to, co łączy się z notatkami albo rodzajem wyjazdu; unikaj ogólników pasujących do każdego miejsca;',
+    '- tylko wiedza powszechna, której jesteś pewien; bez danych, które się zmieniają (ceny, rekordy, liczba mieszkańców). O miejscu, którego dobrze nie znasz, nie pisz nic;',
+    '- nie twierdź, że uczestnicy coś tam widzieli albo robili.',
+    'Nie powtarzaj faktów z listy znane, także innymi słowami.',
+    `<wyjazd>${JSON.stringify({ tytul: trip.title, od: trip.start, do: trip.end, rodzaj: TRIP_KIND_LABEL[trip.kind], uczestnicy: trip.people })}</wyjazd>`,
+    `<miejsca>${JSON.stringify(trip.stops.map((stop, i) => ({ id: `m${i + 1}`, nazwa: stop.name, ...(stop.country ? { kraj: countryName(stop.country) } : {}) })))}</miejsca>`,
+    `<notatki>${JSON.stringify(trip.notes.map((note, i) => ({ id: `n${i + 1}`, ...(note.date ? { dzien: note.date } : {}), tekst: note.text })))}</notatki>`,
+    `<znane>${JSON.stringify(known)}</znane>`,
+  ].join('\n'));
+  const seen = new Set(known);
+  return answer.facts.flatMap(({ source, text: raw }) => {
+    const [from, text] = [sources.get(source), raw.replace(/\s+/g, ' ').trim()];
+    if (!from || text === '' || seen.has(text)) return [];
+    if (from.note !== undefined && checkNarration(text, [{ text: from.note }], [trip.title, trip.start, trip.end]).some((issue) => issue.level === 'error')) return [];
+    seen.add(text);
+    return [{ sourceId: from.id, text }];
+  });
 }
 
 const Script = z.object({ scenes: z.array(z.object({ key: z.string(), text: z.string().max(1500), factIds: z.array(z.string()) })) });
@@ -76,7 +116,7 @@ export async function writeScript(config: AiConfig, input: ScriptInput): Promise
     '- to ma być opowieść, nie raport: daty i kilometry widać na planszach, więc rok podaj raz w całym filmie, a liczby tylko tam, gdzie coś mówią (najdalej, najdłużej, łącznie);',
     '- jeśli scena ma fakt z notatki, oprzyj tekst na nim: to wspomnienie, dla którego powstaje film;',
     '- wykorzystaj 60–100% maksZnakow, łącz sceny przejściami („potem”, „latem”, „na koniec roku”, zgodnie z datami) i nie zaczynaj kolejnych scen tak samo;',
-    '- scena „O miejscu”: 2–3 zdania pewnej, ogólnej wiedzy o tym miejscu, bez liczb i dat; to jedyny wyjątek od zasady faktów;',
+    '- scena „O miejscu”: 2–3 zdania pewnej, ogólnej wiedzy o tym miejscu, a liczby i daty tylko z faktów; to jedyny wyjątek od zasady faktów;',
     '- gotowyTekst to kontekst: nawiązuj do niego, ale nie zwracaj tych scen.',
   ].join('\n');
 

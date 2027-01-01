@@ -6,18 +6,18 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { startAssets } from './assets.ts';
 import { type Context, createContext } from './context.ts';
-import { conceptsJob, photosAiJob, scriptJob, voiceJob } from './jobs/ai.ts';
+import { conceptsJob, factsJob, photosAiJob, scriptJob, voiceJob } from './jobs/ai.ts';
 import { detectJob } from './jobs/detect.ts';
 import { beatJob, importJob, weatherJob } from './jobs/extras.ts';
 import { mediaJob } from './jobs/media.ts';
 import { renderJob } from './jobs/render.ts';
 
 /** Tory kolejki: render zajmuje cały komputer, więc idzie pojedynczo; zdjęcia po kilka naraz. */
-const RUN: Record<JobType, (context: Context) => Promise<void>> = { media: mediaJob, detect: detectJob, photos_ai: photosAiJob, concepts: conceptsJob, script: scriptJob, voice: voiceJob, render: renderJob, import_ep: importJob, weather: weatherJob, beat: beatJob };
+const RUN: Record<JobType, (context: Context) => Promise<void>> = { media: mediaJob, detect: detectJob, photos_ai: photosAiJob, concepts: conceptsJob, script: scriptJob, voice: voiceJob, render: renderJob, import_ep: importJob, weather: weatherJob, beat: beatJob, facts: factsJob };
 const LANES: { types: JobType[]; count: number }[] = [
   { types: ['media'], count: 4 },
   { types: ['detect', 'import_ep', 'beat', 'weather'], count: 1 },
-  { types: ['photos_ai', 'concepts', 'script', 'voice'], count: 2 },
+  { types: ['photos_ai', 'concepts', 'facts', 'script', 'voice'], count: 2 },
   { types: ['render'], count: 1 },
 ];
 

@@ -1,9 +1,9 @@
 import { computedFacts, type Fact, type FilmMusic, type FilmProps, type FilmScene, homeOn, type LngLat, MAP_BASE, onlyTrips, type Place, sceneMs, sceneView, beatView, type StoryScene, type ViewType, type YearData, type YearTrip } from '@film/core';
-import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, like, notInArray, or, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 
 import type { Db } from './client.ts';
-import { facts, films, homes, legs, media, mediaAnalysis, narrations, notes, people, projects, scenes, stops, tripPeople, trips } from './schema.ts';
+import { facts, films, homes, legs, media, mediaAnalysis, narrations, newId, notes, people, projects, scenes, stops, tripPeople, trips } from './schema.ts';
 
 /** Adresy plików: web daje własne API, worker lokalny serwer plików. */
 export type Urls = { media: (item: { id: string; dir: string; type: 'photo' | 'video' }) => string; file: (path: string) => string };
@@ -74,6 +74,19 @@ export async function refreshFacts(db: Db, projectId: string, data: YearData): P
         .onDuplicateKeyUpdate({ set: { text: fact.text, value, unit } });
     }
     await tx.delete(facts).where(and(eq(facts.projectId, projectId), inArray(facts.source, ['computed', 'user']), ...(fresh.length > 0 ? [notInArray(facts.key, fresh.map((fact) => fact.key))] : []), sql`${facts.key} not like 'wlasny:%'`));
+  });
+}
+
+/** Fakt ułożony przez AI pamięta w kluczu notatkę albo postój, z którego powstał. */
+export const fromSource = (fact: { key: string }, sourceId: string) => fact.key.startsWith(`ai:${sourceId}:`);
+/** Warunek na fakty od AI z tych notatek albo postojów. */
+export const aiFactsOf = (projectId: string, sourceIds: readonly string[]) => and(eq(facts.projectId, projectId), eq(facts.source, 'ai'), or(sql`false`, ...sourceIds.map((id) => like(facts.key, `ai:${id}:%`))));
+
+/** Nowe propozycje AI w miejsce starych; fakty już zatwierdzone i odrzucone zostają. */
+export async function proposeFacts(db: Db, projectId: string, tripId: string, found: readonly { sourceId: string; text: string }[]): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.delete(facts).where(and(eq(facts.tripId, tripId), eq(facts.source, 'ai'), eq(facts.state, 'proposed')));
+    if (found.length > 0) await tx.insert(facts).values(found.map(({ sourceId, text }) => ({ projectId, tripId, key: `ai:${sourceId}:${newId()}`, text, source: 'ai' as const, state: 'proposed' as const })));
   });
 }
 

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { hideFailed } from '@/actions/year';
 
-const LABEL: Record<Item['type'], string> = { media: 'Opracowanie plików', detect: 'Szukanie wyjazdów', photos_ai: 'AI ogląda zdjęcia', concepts: 'Dobieranie koncepcji', script: 'Pisanie tekstów', voice: 'Nagrywanie lektora', render: 'Renderowanie filmu', import_ep: 'Import roku', weather: 'Pobieranie pogody', beat: 'Przygotowanie muzyki' };
+const LABEL: Record<Item['type'], string> = { media: 'Opracowanie plików', detect: 'Szukanie wyjazdów', photos_ai: 'AI ogląda zdjęcia', concepts: 'Dobieranie koncepcji', script: 'Pisanie tekstów', voice: 'Nagrywanie lektora', render: 'Renderowanie filmu', import_ep: 'Import roku', weather: 'Pobieranie pogody', beat: 'Przygotowanie muzyki', facts: 'AI układa fakty' };
 
 const stateOf = (items: Item[]) => JSON.stringify(items.map((item) => [item.type, item.count, item.state]));
 

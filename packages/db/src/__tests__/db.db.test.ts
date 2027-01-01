@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { activity, addMedia, claim, connect, copyFilm, dataFile, type Db, enqueue, fail, FatalError, films, finish, freeFilmName, homes, jobs, legs, loadFacts, loadFilm, loadStory, loadYear, media, missingWith, moveLegDates, narrationHash, narrations, newId, notes, openDb, projects, rebuildLegs, refreshFacts, saveTemp, scenes, stops, trips, users } from '../index.ts';
+import { activity, addMedia, aiFactsOf, claim, connect, copyFilm, dataFile, type Db, enqueue, facts, fail, FatalError, films, finish, freeFilmName, homes, jobs, legs, loadFacts, loadFilm, loadStory, loadYear, media, missingWith, moveLegDates, narrationHash, narrations, newId, notes, openDb, projects, proposeFacts, rebuildLegs, refreshFacts, saveTemp, scenes, stops, trips, users } from '../index.ts';
 
 let db: Db;
 const [userId, projectId] = [newId(), newId()];
@@ -64,6 +64,28 @@ describe('dane roku', () => {
     expect(await sub()).toEqual(['1 wyjazd · 3 dni poza domem']);
     const { tripIds: _, ...old } = film.film;
     expect(await sub({ snapshot: { film: old, story: film.story } })).toHaveLength(2);
+  });
+});
+
+describe('fakty od AI', () => {
+  it('nowe propozycje zastępują stare, a zatwierdzone przeżywają ponowne liczenie', async () => {
+    const [id, tripId, noteId] = [newId(), newId(), newId()];
+    await db.insert(projects).values({ id, userId, year: 2022, title: 'Fakty', settings: {} });
+    await db.insert(trips).values({ id: tripId, projectId: id, title: 'Oslo', start: '2022-05-01', end: '2022-05-03', state: 'confirmed', source: 'user' });
+    await db.insert(notes).values({ id: noteId, tripId, text: 'drogo!!' });
+    const ai = async () => (await loadFacts(db, id)).filter((fact) => fact.source === 'ai').map((fact) => [fact.text, fact.state]);
+
+    await proposeFacts(db, id, tripId, [{ sourceId: noteId, text: 'Było drogo.' }, { sourceId: newId(), text: 'Oslo leży nad fiordem.' }]);
+    await db.update(facts).set({ state: 'confirmed' }).where(aiFactsOf(id, [noteId]));
+    await proposeFacts(db, id, tripId, [{ sourceId: newId(), text: 'W Oslo jest opera.' }]);
+    await refreshFacts(db, id, await loadYear(db, id, urls));
+    expect((await ai()).sort()).toEqual([['Było drogo.', 'confirmed'], ['W Oslo jest opera.', 'proposed']]);
+
+    await db.delete(facts).where(aiFactsOf(id, []));
+    expect(await ai()).toHaveLength(2);
+    await db.delete(facts).where(aiFactsOf(id, [noteId]));
+    expect(await ai()).toEqual([['W Oslo jest opera.', 'proposed']]);
+    await db.delete(projects).where(eq(projects.id, id));
   });
 });
 

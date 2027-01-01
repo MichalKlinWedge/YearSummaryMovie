@@ -31,7 +31,7 @@ export type YearTrip = {
 export type YearData = { year: number; title: string; home: Place; trips: YearTrip[]; next: { title: string; when: string }[]; knownCountries: string[] };
 
 export type FactSource = (typeof FACT_SOURCES)[number];
-export const FACT_SOURCE_LABEL: Record<FactSource, string> = { exif: 'zdjęcia', gpx: 'ślad GPX', ep: 'Expedition Planner', user: 'Ty', computed: 'policzone', ai_vision: 'AI ze zdjęcia', weather: 'pogoda' };
+export const FACT_SOURCE_LABEL: Record<FactSource, string> = { exif: 'zdjęcia', gpx: 'ślad GPX', ep: 'Expedition Planner', user: 'Ty', computed: 'policzone', ai_vision: 'AI ze zdjęcia', weather: 'pogoda', ai: 'AI' };
 export type FactState = 'proposed' | 'confirmed' | 'rejected';
 /** `key` jest stały, więc ponowne liczenie poprawia fakt zamiast dodawać drugi. */
 export type Fact = { id: string; key: string; tripId?: string; text: string; value?: number; unit?: string; source: FactSource; state: FactState };

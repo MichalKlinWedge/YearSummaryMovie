@@ -29,6 +29,13 @@
       "when": 1798739598261,
       "tag": "0003_flat_richard_fisk",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1798806236244,
+      "tag": "0004_red_fantastic_four",
+      "breakpoints": true
     }
   ]
 }

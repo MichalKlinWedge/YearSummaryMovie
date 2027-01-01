@@ -253,7 +253,7 @@ export const renders = mysqlTable('renders', {
   createdAt: created(),
 }, (t) => [index('renders_film').on(t.filmId, t.createdAt)]);
 
-export const JOB_TYPES = ['media', 'detect', 'photos_ai', 'concepts', 'script', 'voice', 'render', 'import_ep', 'weather', 'beat'] as const;
+export const JOB_TYPES = ['media', 'detect', 'photos_ai', 'concepts', 'script', 'voice', 'render', 'import_ep', 'weather', 'beat', 'facts'] as const;
 export type JobType = (typeof JOB_TYPES)[number];
 export const jobs = mysqlTable('jobs', {
   id: id(),

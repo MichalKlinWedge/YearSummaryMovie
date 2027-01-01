@@ -1,7 +1,7 @@
 'use server';
 
 import { type TravelMode, TRAVEL_MODES, TRIP_KINDS } from '@film/core';
-import { type Db, dataFile, enqueue, facts, films, jobs, legs, media, moveLegDates, newId, notes, people, projects, rebuildLegs, stops, tripPeople, trips } from '@film/db';
+import { aiFactsOf, type Db, dataFile, enqueue, facts, films, jobs, legs, media, moveLegDates, newId, notes, people, projects, rebuildLegs, stops, tripPeople, trips } from '@film/db';
 import { and, asc, eq, inArray, max } from 'drizzle-orm';
 import { rm } from 'node:fs/promises';
 import { redirect } from 'next/navigation';
@@ -130,6 +130,7 @@ export async function mergeTrip(tripId: string, intoId: string): Promise<Result>
       await tx.update(legs).set({ tripId: intoId }).where(eq(legs.tripId, tripId));
       await tx.update(notes).set({ tripId: intoId }).where(eq(notes.tripId, tripId));
       await tx.update(media).set({ tripId: intoId }).where(eq(media.tripId, tripId));
+      await tx.update(facts).set({ tripId: intoId }).where(and(eq(facts.tripId, tripId), eq(facts.source, 'ai')));
       const who = await tx.select().from(tripPeople).where(eq(tripPeople.tripId, tripId));
       if (who.length > 0) await tx.insert(tripPeople).ignore().values(who.map((each) => ({ ...each, tripId: intoId })));
       await tx.update(trips).set({ start: trip.start < into.start ? trip.start : into.start, end: trip.end > into.end ? trip.end : into.end, state: 'confirmed' }).where(eq(trips.id, intoId));
@@ -154,9 +155,11 @@ export async function splitTrip(tripId: string, _: Result, form: FormData): Prom
       const move = async (table: typeof stops | typeof legs | typeof notes | typeof media, ids: string[]) => {
         if (ids.length > 0) await tx.update(table).set({ tripId: id }).where(inArray(table.id, ids));
       };
-      await move(stops, places.filter((stop) => (stop.from ?? trip.start) >= date).map((stop) => stop.id));
+      const [laterStops, laterNotes] = [places.filter((stop) => (stop.from ?? trip.start) >= date).map((stop) => stop.id), texts.filter((note) => (note.date ?? '') >= date).map((note) => note.id)];
+      await move(stops, laterStops);
       await move(legs, rides.filter((leg) => (leg.date ?? '') >= date).map((leg) => leg.id));
-      await move(notes, texts.filter((note) => (note.date ?? '') >= date).map((note) => note.id));
+      await move(notes, laterNotes);
+      await tx.update(facts).set({ tripId: id }).where(aiFactsOf(project.id, [...laterStops, ...laterNotes]));
       await move(media, items.filter((item) => (item.local ?? '').slice(0, 10) >= date).map((item) => item.id));
       await tx.update(trips).set({ end: new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10), state: 'confirmed' }).where(eq(trips.id, tripId));
       await rebuildLegs(tx as unknown as Db, tripId);
@@ -188,7 +191,8 @@ export async function moveStop(tripId: string, stopId: string, _: Result, form: 
     const place = placeFrom(form);
     if (!place) throw new Said('Wybierz miejscowość z listy albo podaj współrzędne.');
     await db.update(stops).set({ name: place.name.slice(0, 160), country: place.country, lat: place.lat, lng: place.lng }).where(eq(stops.id, stopId));
-    // Pogoda dotyczyła starego miejsca.
+    // Pogoda i fakty od AI dotyczyły starego miejsca.
+    await db.delete(facts).where(aiFactsOf(project.id, [stopId]));
     await db.delete(facts).where(and(eq(facts.projectId, project.id), eq(facts.key, `pogoda:${stopId}`)));
     await changedTrip(db, project.id, tripId, { stopId });
     return { done: 'Miejsce zmienione.' };
@@ -205,7 +209,10 @@ export async function editStop(tripId: string, stopId: string, change: { name?: 
     const list = await db.select().from(stops).where(eq(stops.tripId, tripId)).orderBy(asc(stops.position));
     const at = list.findIndex((stop) => stop.id === stopId);
     if (at < 0) throw new Said('Nie ma takiego postoju.');
-    if (change.remove) await db.delete(stops).where(eq(stops.id, stopId));
+    if (change.remove) {
+      await db.delete(stops).where(eq(stops.id, stopId));
+      await db.delete(facts).where(aiFactsOf(project.id, [stopId]));
+    }
     if (change.name?.trim()) await db.update(stops).set({ name: change.name.trim().slice(0, 160) }).where(eq(stops.id, stopId));
     const other = change.move ? list[at + change.move] : undefined;
     if (other) {
@@ -257,7 +264,25 @@ export async function removeNote(tripId: string, noteId: string): Promise<Result
   return act(async () => {
     const { db, project } = await ownTrip(tripId);
     await db.delete(notes).where(and(eq(notes.id, noteId), eq(notes.tripId, tripId)));
+    await db.delete(facts).where(and(eq(facts.tripId, tripId), aiFactsOf(project.id, [noteId])));
     await recount(db, project.id);
+  });
+}
+/** AI układa propozycje faktów z notatek i miejsc wyjazdu. */
+export async function makeFacts(tripId: string): Promise<Result> {
+  return act(async () => {
+    const { db, project, trip } = await ownTrip(tripId);
+    if (trip.state !== 'confirmed') throw new Said('Najpierw potwierdź wyjazd.');
+    const [[note], [stop]] = await Promise.all([db.select({ id: notes.id }).from(notes).where(eq(notes.tripId, tripId)).limit(1), db.select({ id: stops.id }).from(stops).where(eq(stops.tripId, tripId)).limit(1)]);
+    if (!note && !stop) throw new Said('Dodaj notatkę albo miejsce, żeby AI miało z czego ułożyć fakty.');
+    await enqueue(db, project.id, 'facts', { tripId }, { once: true });
+    return { done: 'AI układa fakty. Propozycje pojawią się tutaj, może to potrwać parę minut.' };
+  });
+}
+export async function confirmFacts(tripId: string): Promise<Result> {
+  return act(async () => {
+    const { db } = await ownTrip(tripId);
+    await db.update(facts).set({ state: 'confirmed' }).where(and(eq(facts.tripId, tripId), eq(facts.state, 'proposed')));
   });
 }
 export async function setFact(projectId: string, factId: string, state: 'confirmed' | 'rejected'): Promise<Result> {

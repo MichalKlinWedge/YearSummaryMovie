@@ -1,0 +1,4 @@
+ALTER TABLE `facts` MODIFY COLUMN `source` enum('exif','gpx','ep','user','computed','ai_vision','weather','ai') NOT NULL;--> statement-breakpoint
+ALTER TABLE `jobs` MODIFY COLUMN `type` enum('media','detect','photos_ai','concepts','script','voice','render','import_ep','weather','beat','facts') NOT NULL;--> statement-breakpoint
+ALTER TABLE `notes` MODIFY COLUMN `source` enum('exif','gpx','ep','user','computed','ai_vision','weather','ai') NOT NULL DEFAULT 'user';--> statement-breakpoint
+ALTER TABLE `trips` MODIFY COLUMN `source` enum('exif','gpx','ep','user','computed','ai_vision','weather','ai') NOT NULL;

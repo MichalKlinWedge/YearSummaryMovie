@@ -58,7 +58,7 @@ npm run web
 
 Wszystko działa poza lektorem, propozycjami AI i oceną zdjęć. Teksty powstają z reguł i idą jako napisy.
 
-Na darmowym kluczu każdy model ma osobny dzienny limit. Gdy się wyczerpie, wybierz inny w ustawieniach roku, w części „Modele AI”. Obok widać dzisiejsze zużycie; wysokość limitu aplikacja poznaje, gdy Google pierwszy raz odmówi.
+Na darmowym kluczu każdy model ma osobny dzienny limit. Gdy się wyczerpie, wybierz inny w ustawieniach aplikacji, w części „Modele AI”. Obok widać dzisiejsze zużycie; wysokość limitu aplikacja poznaje, gdy Google pierwszy raz odmówi.
 
 ## Co wychodzi na zewnątrz
 

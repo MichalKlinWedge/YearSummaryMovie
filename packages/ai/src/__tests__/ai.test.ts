@@ -62,10 +62,10 @@ describe('Gemini', () => {
     expect(limits).toEqual([['gemini-5-pro-tts', 10], ['gemini-5-flash-tts', 10]]);
   });
   it('do wyboru daje tylko modele do tekstu i do mowy', async () => {
-    const ids = ['gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-3.8-flash-image', 'gemini-3.5-transcribe', 'gemini-4-carbon', 'gemma-4-31b-it', 'gemini-embedding-2', 'gemini-2.5-pro-preview-tts', 'gemini-3.1-flash-tts-preview'];
+    const ids = ['gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-3.8-flash-image', 'gemini-3.5-transcribe', 'gemini-4-argon', 'gemini-4-carbon', 'gemma-4-31b-it', 'gemini-embedding-2', 'gemini-2.5-pro-preview-tts', 'gemini-3.1-flash-tts-preview'];
     const { config } = fake([{ raw: { models: ids.map((id) => ({ name: `models/${id}`, displayName: id.toUpperCase() })) } }]);
     const choices = await modelChoices(config);
-    expect(choices.text.map(({ id }) => id).toSorted()).toEqual(['gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-4-carbon', 'gemma-4-31b-it']);
+    expect(choices.text.map(({ id }) => id).toSorted()).toEqual(['gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemma-4-31b-it']);
     expect(choices.speech).toEqual([{ id: 'gemini-3.1-flash-tts-preview', name: 'GEMINI-3.1-FLASH-TTS-PREVIEW' }, { id: 'gemini-2.5-pro-preview-tts', name: 'GEMINI-2.5-PRO-PREVIEW-TTS' }]);
   });
   it('gdy model milczy, po 30 s pyta następny i przerywa pierwszy', async () => {

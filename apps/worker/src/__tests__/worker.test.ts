@@ -100,8 +100,8 @@ describe('miks dźwięku', { timeout: 30_000 }, () => {
     await writeFile(path.join(dir, 'x'), '');
     for (const [audio, music] of [[false, true], [true, false], [false, false]] as const) {
       const { inputs, filter } = mix(props(audio, music), 15, (url) => path.join(dir, url));
-      const out = await run('ffmpeg', ['-f', 'lavfi', '-i', 'color=s=16x16:d=15', ...inputs, '-filter_complex', filter, '-map', '[dzwiek]', '-t', '15', '-ac', '1', '-ar', '8000', '-f', 's16le', '-']);
-      expect(out.length / 2 / 8000, `lektor ${audio}, muzyka ${music}`).toBeCloseTo(15, 1);
+      const out = await run('ffmpeg', ['-f', 'lavfi', '-i', 'color=s=16x16:d=15', ...inputs, '-filter_complex', filter, '-map', '[dzwiek]', '-t', '15', '-ar', '48000', '-f', 's16le', '-']);
+      expect(out.length / 4 / 48_000, `lektor ${audio}, muzyka ${music}`).toBeCloseTo(15, 1);
     }
   });
 });

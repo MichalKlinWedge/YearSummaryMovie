@@ -130,6 +130,7 @@ export function mix(props: FilmProps, seconds: number, local: (url: string) => s
   }
   const end = voices.length > 0 ? (props.music ? '[razem]' : '[glos]') : props.music ? '[muzyka]' : null;
   // Cisza dostaje pustą ścieżkę: niektóre odtwarzacze gubią się przy filmie bez dźwięku.
-  parts.push(end ? `${end}loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[dzwiek]` : `anullsrc=r=48000:cl=stereo,atrim=0:${length}[dzwiek]`);
+  // Układ kanałów podany wprost: ffmpeg 5.1 (kontener) gubi go za loudnorm, gdy gra sama muzyka.
+  parts.push(end ? `${end}loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo[dzwiek]` : `anullsrc=r=48000:cl=stereo,atrim=0:${length}[dzwiek]`);
   return { inputs, filter: parts.join(';') };
 }

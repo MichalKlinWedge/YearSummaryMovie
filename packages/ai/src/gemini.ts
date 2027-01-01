@@ -89,7 +89,7 @@ export async function modelChoices(config: AiConfig): Promise<{ text: Model[]; s
   const all = (await list(config)).toSorted((a, b) => version(b.id) - version(a.id));
   return {
     // Starszych niż Gemini 3 Google nie daje już nowym kluczom.
-    text: all.filter(({ id }) => (/^gemini-[\d.]+-(flash|flash-lite|pro|carbon|helium|hydrogen|neon)(-preview)?$/.test(id) && version(id) >= 3) || /^gemma-\d+-[\w-]+-it$/.test(id)),
+    text: all.filter(({ id }) => (/^gemini-[\d.]+-(flash|flash-lite|pro|argon|carbon|helium|hydrogen|neon)(-preview)?$/.test(id) && version(id) >= 3) || /^gemma-\d+-[\w-]+-it$/.test(id)),
     speech: all.filter(({ id }) => /^gemini-[\d.]+-(flash|flash-lite|pro)(-preview)?-tts(-preview)?$/.test(id)),
   };
 }

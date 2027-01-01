@@ -59,15 +59,18 @@ async function call(config: AiConfig, path: string, payload?: unknown, timeoutMs
   throw new AiError(`Gemini odmówił (HTTP ${response.status}): ${said.slice(0, 200)}`, undefined, response.status === 404);
 }
 
+const SPEECH = /^gemini-[\d.]+-(flash|flash-lite|pro)(-preview)?-tts(-preview)?$/;
 const version = (id: string) => Number(/gemini-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? 0);
 const byVersion = (ids: string[]) => ids.sort((a, b) => version(b) - version(a));
 
-/** Najnowsze stabilne modele z listy Google, od pierwszego wyboru: do tekstu trzy Flash i na koniec Flash-Lite (szybki, ale pisze słabiej), do mowy Flash-Lite TTS (tańszy) i Flash TTS. */
-export function pickModels(ids: readonly string[]): { text: string[]; speech: string[] } {
-  const speech = ids.filter((id) => /^gemini-[\d.]+-flash(-lite)?-tts$/.test(id));
+/** Najnowsze stabilne modele z listy Google, od pierwszego wyboru: do tekstu trzy Flash i na koniec Flash-Lite (szybki, ale pisze słabiej), do mowy Flash-Lite TTS (tańszy) i Flash TTS. `spareSpeech`: starsze i podglądowe TTS bez Pro, który działa tylko na płatnym poziomie. */
+export function pickModels(ids: readonly string[]): { text: string[]; speech: string[]; spareSpeech: string[] } {
+  const stable = ids.filter((id) => /^gemini-[\d.]+-flash(-lite)?-tts$/.test(id));
+  const speech = [...byVersion(stable.filter((id) => id.includes('-lite-'))).slice(0, 1), ...byVersion(stable.filter((id) => !id.includes('-lite-'))).slice(0, 1)];
   return {
     text: [...byVersion(ids.filter((id) => /^gemini-[\d.]+-flash$/.test(id))).slice(0, 3), ...byVersion(ids.filter((id) => /^gemini-[\d.]+-flash-lite$/.test(id))).slice(0, 1)],
-    speech: [...byVersion(speech.filter((id) => id.includes('-lite-'))).slice(0, 1), ...byVersion(speech.filter((id) => !id.includes('-lite-'))).slice(0, 1)],
+    speech,
+    spareSpeech: byVersion(ids.filter((id) => SPEECH.test(id) && !id.includes('-pro-') && !speech.includes(id))),
   };
 }
 
@@ -90,14 +93,14 @@ export async function modelChoices(config: AiConfig): Promise<{ text: Model[]; s
   return {
     // Starszych niż Gemini 3 Google nie daje już nowym kluczom.
     text: all.filter(({ id }) => (/^gemini-[\d.]+-(flash|flash-lite|pro|argon|carbon|helium|hydrogen|neon)(-preview)?$/.test(id) && version(id) >= 3) || /^gemma-\d+-[\w-]+-it$/.test(id)),
-    speech: all.filter(({ id }) => /^gemini-[\d.]+-(flash|flash-lite|pro)(-preview)?-tts(-preview)?$/.test(id)),
+    speech: all.filter(({ id }) => SPEECH.test(id)),
   };
 }
 
 const first = (model: string | undefined, rest: readonly string[]) => (model ? [model, ...rest.filter((each) => each !== model)] : [...rest]);
 async function models(config: AiConfig) {
   const found = pickModels(config.textModel && config.speechModel ? [] : (await list(config)).map(({ id }) => id));
-  return { text: config.textModel ? [config.textModel] : found.text, speech: config.speechModel ? [config.speechModel] : found.speech };
+  return { text: config.textModel ? [config.textModel] : found.text, speech: config.speechModel ? [config.speechModel] : found.speech, spareSpeech: config.speechModel ? [] : found.spareSpeech };
 }
 
 const REST_MS = 10 * 60_000;
@@ -197,11 +200,12 @@ export const VOICES = [
 ] as const;
 export const DEFAULT_VOICE = 'Sulafat';
 
-/** Nagranie tekstu (WAV). Tekst jest czytany dosłownie. Każdy model ma osobny limit i obciążenie, więc po odmowie próbujemy następnego. */
+/** Nagranie tekstu (WAV). Tekst jest czytany dosłownie. Każdy model ma osobny limit i obciążenie, więc po odmowie próbujemy następnego. Zapasowe brzmią inaczej, więc ruszają po kolei dopiero, gdy na poprzednie nie ma już dziś co czekać; limit na minutę lepiej przeczekać. */
 export async function speak(config: AiConfig, text: string, voice: string): Promise<{ wav: Buffer; ms: number; model: string }> {
-  const speech = first(config.firstSpeech, (await models(config)).speech);
+  const found = await models(config);
+  const speech = first(config.firstSpeech, found.speech);
   if (speech.length === 0) throw new AiError('Na liście Google nie ma modelu Gemini TTS; podaj AI_MODEL_TTS w .env.');
-  return firstFree(speech, async (model, stop) => {
+  const record = async (model: string, stop: AbortSignal) => {
     const body = await call(config, `/${encodeURIComponent(model)}:generateContent`, {
       contents: [{ parts: [{ text: text.trim() }] }],
       generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
@@ -211,7 +215,16 @@ export async function speak(config: AiConfig, text: string, voice: string): Prom
     const wav = asWav(Buffer.from(audio.data, 'base64'), audio.mimeType ?? '');
     await config.onUsage?.({ model, inputTokens: body.usageMetadata?.promptTokenCount ?? 0, outputTokens: body.usageMetadata?.candidatesTokenCount ?? 0, ok: true });
     return { wav, ms: wavMs(wav), model };
-  });
+  };
+  const spare = found.spareSpeech.filter((model) => !speech.includes(model));
+  for (const group of [speech, ...spare.map((model) => [model])]) {
+    try {
+      return await firstFree(group, record);
+    } catch (error) {
+      if (!(error instanceof AiError) || !error.busy || error.retryAfterMs !== undefined || spare.length === 0) throw error;
+    }
+  }
+  throw new AiError('Wszystkie modele lektora odmówiły, zwykle przez wyczerpany dzienny limit. Nagrane sceny zostają; dokończ po odnowieniu limitu albo włącz płatny poziom w Google AI Studio.');
 }
 
 /** Starsze modele oddają surowe PCM (`audio/L16;rate=24000`), nowsze gotowy WAV. */

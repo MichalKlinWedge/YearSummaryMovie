@@ -47,7 +47,7 @@ async function Models({ chosen, quotas }: { chosen: Chosen; quotas: ReadonlyMap<
     <ActionForm action={saveModels} submit="Zapisz modele">
       {choices ? null : <p className="text-sm text-clay-deep">Google nie podał listy modeli. Odśwież stronę za chwilę.</p>}
       <Field label="Teksty, koncepcje i zdjęcia">{select('aiText', choices?.text ?? [])}</Field>
-      <Field label="Lektor" hint="Dogra tylko brakujące sceny, a inny model może brzmieć trochę inaczej.">{select('aiSpeech', choices?.speech ?? [])}</Field>
+      <Field label="Lektor" hint="Dogra tylko brakujące sceny. Gdy dzienny limit się wyczerpie, sam przejdzie na kolejny darmowy model, który może brzmieć trochę inaczej.">{select('aiSpeech', choices?.speech ?? [])}</Field>
     </ActionForm>
   );
 }

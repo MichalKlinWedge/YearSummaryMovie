@@ -24,7 +24,7 @@ function fake(answers: (object | { status: number; body: object })[]) {
 
 describe('Gemini', () => {
   it('wybiera najnowsze stabilne modele', () => {
-    expect(pickModels(['gemini-3.8-flash', 'gemini-4-flash-preview', 'gemini-3.5-flash', 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite'])).toEqual({ text: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.8-flash-lite'], speech: ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] });
+    expect(pickModels(['gemini-3.8-flash', 'gemini-4-flash-preview', 'gemini-3.5-flash', 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite', 'gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts', 'gemini-3.1-flash-tts-preview'])).toEqual({ text: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.8-flash-lite'], speech: ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'], spareSpeech: ['gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'] });
   });
   it('trzyma klucz poza adresem i rozróżnia limity', async () => {
     const { config, asked } = fake([{ status: 429, body: { error: { details: [{ retryDelay: '12s' }] } } }]);
@@ -60,6 +60,34 @@ describe('Gemini', () => {
     expect(names().slice(3)).toEqual(['gemini-5-pro-tts', 'gemini-5-flash-tts']);
     expect((error as AiError).message).toContain('Wybierz inny model');
     expect(limits).toEqual([['gemini-5-pro-tts', 10], ['gemini-5-flash-tts', 10]]);
+  });
+  it('lektor: starsze modele ruszają dopiero po dziennym limicie nowszych', async () => {
+    const ids = ['gemini-7-flash-lite-tts', 'gemini-7-flash-tts', 'gemini-6-flash-tts-preview', 'gemini-5-flash-preview-tts', 'gemini-5-pro-preview-tts'];
+    const refusal = (quotaId: string, retryDelay?: string) => new Response(JSON.stringify({ error: { details: [{ violations: [{ quotaId, quotaValue: '10' }] }, ...(retryDelay ? [{ retryDelay }] : [])] } }), { status: 429 });
+    const [day, minute] = [() => refusal('GenerateRequestsPerDayPerProjectPerModel-FreeTier'), () => refusal('GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '20s')];
+    const audio = () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;rate=24000', data: Buffer.alloc(48_000).toString('base64') } }] } }] }));
+    const run = async (answers: Record<string, () => Response>) => {
+      const asked: string[] = [];
+      const config: AiConfig = { key: `k${Math.random()}`, fetch: (async (url: string) => {
+        if (url.includes('pageSize')) return new Response(JSON.stringify({ models: ids.map((id) => ({ name: `models/${id}` })) }));
+        const model = /models\/([^:]+):/.exec(url)![1]!;
+        asked.push(model);
+        return (answers[model] ?? day)();
+      }) as unknown as typeof fetch };
+      const result = await speak(config, 'Dzień dobry.', 'Sulafat').catch((error: unknown) => error as AiError);
+      return { asked, result };
+    };
+    const older = await run({ [ids[3]!]: audio });
+    expect(older.result).toMatchObject({ model: ids[3], ms: 1000 });
+    expect(older.asked.slice(0, 2).toSorted()).toEqual(ids.slice(0, 2).toSorted());
+    expect(older.asked.slice(2)).toEqual(ids.slice(2, 4));
+    // Limit na minutę: czekamy na nowszy model zamiast zmieniać głos.
+    const wait = await run({ [ids[1]!]: minute, [ids[2]!]: audio });
+    expect(wait.result).toMatchObject({ retryAfterMs: 20_000 });
+    expect(wait.asked).toHaveLength(2);
+    const none = await run({});
+    expect(none.asked).toHaveLength(4);
+    expect(none.result).toMatchObject({ retryAfterMs: undefined, message: expect.stringContaining('Wszystkie modele lektora') });
   });
   it('do wyboru daje tylko modele do tekstu i do mowy', async () => {
     const ids = ['gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-3.8-flash', 'gemini-3.8-flash-image', 'gemini-3.5-transcribe', 'gemini-4-argon', 'gemini-4-carbon', 'gemma-4-31b-it', 'gemini-embedding-2', 'gemini-2.5-pro-preview-tts', 'gemini-3.1-flash-tts-preview'];

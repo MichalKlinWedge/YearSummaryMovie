@@ -1,8 +1,8 @@
 'use server';
 
 import { DEFAULT_VOICE, VOICES } from '@film/ai';
-import { CONCEPTS, type ConceptId, DEFAULT_BPM, type Draft, FILM_LENGTHS, onlyTrips, SCENE_TYPES, SceneParams, SHORT_LENGTHS, storyboard, THEMES, type Tone, TONES, TRIP_SCENES, type ViewType } from '@film/core';
-import { copyFilm, type Db, dataFile, enqueue, films, type FilmSnapshot, filmVersions, freeFilmName, loadStory, loadYear, newId, renders, scenes, shareLinks, trips } from '@film/db';
+import { CONCEPT_LABEL, CONCEPTS, type ConceptId, DEFAULT_BPM, type Draft, FILM_LENGTHS, onlyTrips, SCENE_TYPES, SceneParams, SHORT_LENGTHS, storyboard, THEMES, type Tone, TONES, TRIP_SCENES, type ViewType } from '@film/core';
+import { copyFilm, type Db, dataFile, enqueue, type FilmRow, films, type FilmSnapshot, filmVersions, freeFilmName, loadStory, loadYear, newId, projects, renders, scenes, shareLinks, trips } from '@film/db';
 import { and, eq, inArray, max } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
@@ -88,22 +88,40 @@ export async function removeFilm(filmId: string): Promise<Result> {
 }
 
 /** Sceny od nowa według koncepcji i długości. Zatwierdzone teksty wracają do takiej samej sceny, jeśli nadal jest. */
+const relay = async (db: Db, project: typeof projects.$inferSelect, film: FilmRow) => {
+  const data = onlyTrips(await loadYear(db, project.id, webUrls()), film.tripIds);
+  const old = (await loadStory(db, film.id)).filter((scene) => scene.locked);
+  const highlights = project.concepts?.picks.find((pick) => pick.id === film.concept)?.highlights ?? [];
+  await db.transaction(async (tx) => {
+    await tx.delete(scenes).where(eq(scenes.filmId, film.id));
+    await insertScenes(tx as unknown as Db, film.id, storyboard(data, { concept: film.concept as ConceptId, lengthS: film.lengthS, format: film.format, theme: film.theme, tone: film.tone as Tone, highlights }));
+  });
+  const fresh = await loadStory(db, film.id);
+  for (const scene of old) {
+    const at = fresh.findIndex((each) => each.type === scene.type && each.tripId === scene.tripId);
+    if (at >= 0) await db.update(scenes).set({ text: scene.text, locked: true, factIds: scene.factIds }).where(eq(scenes.id, fresh.splice(at, 1)[0]!.key));
+  }
+  // Kopia scenariusza mogła już dostać takie czekające zadanie.
+  await enqueue(db, project.id, 'script', { filmId: film.id }, { once: true });
+};
 export async function relayFilm(filmId: string): Promise<Result> {
   return act(async () => {
     const { db, film, project } = await ownFilm(filmId);
-    const data = onlyTrips(await loadYear(db, project.id, webUrls()), film.tripIds);
-    const old = (await loadStory(db, filmId)).filter((scene) => scene.locked);
-    const highlights = project.concepts?.picks.find((pick) => pick.id === film.concept)?.highlights ?? [];
-    await db.transaction(async (tx) => {
-      await tx.delete(scenes).where(eq(scenes.filmId, filmId));
-      await insertScenes(tx as unknown as Db, filmId, storyboard(data, { concept: film.concept as ConceptId, lengthS: film.lengthS, format: film.format, theme: film.theme, tone: film.tone as Tone, highlights }));
-    });
-    const fresh = await loadStory(db, filmId);
-    for (const scene of old) {
-      const at = fresh.findIndex((each) => each.type === scene.type && each.tripId === scene.tripId);
-      if (at >= 0) await db.update(scenes).set({ text: scene.text, locked: true, factIds: scene.factIds }).where(eq(scenes.id, fresh.splice(at, 1)[0]!.key));
-    }
-    await enqueue(db, project.id, 'script', { filmId });
+    await relay(db, project, film);
+  });
+}
+/** Sposób wybrany w porównaniu: nowy scenariusz z tymi samymi ustawieniami i muzyką, a obecny zostaje bez zmian. */
+export async function filmFromConcept(filmId: string, chosen: ConceptId): Promise<Result> {
+  return act(async () => {
+    const { db, film, project } = await ownFilm(filmId);
+    if (film.kind === 'short') throw new Said('Short nie ma sposobu opowieści.');
+    const concept = z.enum(CONCEPTS).parse(chosen);
+    // Nazwa z poprzedniego wyboru nie dokleja się do następnej.
+    const base = CONCEPTS.reduce((name, id) => name.replace(new RegExp(`: ${CONCEPT_LABEL[id].name}( \\(\\d+\\))?$`), ''), film.name);
+    const name = await freeFilmName(db, project.id, `${base.slice(0, 130)}: ${CONCEPT_LABEL[concept].name}`);
+    const id = await copyFilm(db, filmId, { concept, name });
+    await relay(db, project, { ...film, id, concept });
+    redirect(`/film/${id}`);
   });
 }
 

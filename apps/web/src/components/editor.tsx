@@ -80,6 +80,7 @@ export function Editor({ film, props, seconds, scenes, trips, choices, addable, 
           <label className="min-w-60 flex-1"><span className="label">Nazwa scenariusza</span><input key={film.name} form={FORM} name="name" className="field" defaultValue={film.name} maxLength={160} /></label>
           <button form={FORM} className="btn" disabled={unsaved}>Zapisz</button>
           <button form={FORM} name="copy" value="1" className="btn" disabled={unsaved}>Zapisz jako nowy</button>
+          {short ? null : <button type="button" className="btn" disabled={unsaved} onClick={() => router.push(`/film/${film.id}/porownaj`)}>Porównaj sposoby opowieści</button>}
         </div>
         <p className="hint mt-2">{unsaved ? 'Najpierw zapisz albo cofnij zmiany w otwartej scenie.' : 'Scenariusz to wybrane wyjazdy, sceny, teksty, lektor, muzyka i ustawienia filmu. „Zapisz jako nowy” tworzy drugi z obecnymi ustawieniami, a ten zostawia bez zmian.'}</p>
       </section>

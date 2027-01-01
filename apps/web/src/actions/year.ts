@@ -1,8 +1,9 @@
 'use server';
 
-import { type TravelMode, TRAVEL_MODES, TRIP_KINDS } from '@film/core';
+import { factBatches } from '@film/ai';
+import { counted, type TravelMode, TRAVEL_MODES, TRIP_KINDS } from '@film/core';
 import { aiFactsOf, type Db, dataFile, enqueue, facts, films, jobs, legs, media, moveLegDates, newId, notes, people, projects, rebuildLegs, stops, tripPeople, trips } from '@film/db';
-import { and, asc, eq, inArray, max } from 'drizzle-orm';
+import { and, asc, countDistinct, eq, inArray, max } from 'drizzle-orm';
 import { rm } from 'node:fs/promises';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
@@ -268,21 +269,45 @@ export async function removeNote(tripId: string, noteId: string): Promise<Result
     await recount(db, project.id);
   });
 }
+/** Kolejkuje układanie faktów dla potwierdzonych wyjazdów, które mają notatkę albo miejsce. Zwraca ich liczbę. */
+async function queueFacts(db: Db, projectId: string, tripIds: readonly string[]): Promise<number> {
+  const list = await db.select({ id: trips.id, notes: countDistinct(notes.id), stops: countDistinct(stops.id) }).from(trips).leftJoin(notes, eq(notes.tripId, trips.id)).leftJoin(stops, eq(stops.tripId, trips.id))
+    .where(and(eq(trips.projectId, projectId), eq(trips.state, 'confirmed'), inArray(trips.id, [...tripIds]))).groupBy(trips.id, trips.start).orderBy(asc(trips.start));
+  const ready = list.filter((trip) => trip.notes + trip.stops > 0);
+  for (const batch of factBatches(ready)) await enqueue(db, projectId, 'facts', { tripIds: batch.map((trip) => trip.id) }, { once: true });
+  return ready.length;
+}
+const NOTHING = 'Dodaj notatkę albo miejsce, żeby AI miało z czego ułożyć fakty.';
 /** AI układa propozycje faktów z notatek i miejsc wyjazdu. */
 export async function makeFacts(tripId: string): Promise<Result> {
   return act(async () => {
     const { db, project, trip } = await ownTrip(tripId);
     if (trip.state !== 'confirmed') throw new Said('Najpierw potwierdź wyjazd.');
-    const [[note], [stop]] = await Promise.all([db.select({ id: notes.id }).from(notes).where(eq(notes.tripId, tripId)).limit(1), db.select({ id: stops.id }).from(stops).where(eq(stops.tripId, tripId)).limit(1)]);
-    if (!note && !stop) throw new Said('Dodaj notatkę albo miejsce, żeby AI miało z czego ułożyć fakty.');
-    await enqueue(db, project.id, 'facts', { tripId }, { once: true });
+    if ((await queueFacts(db, project.id, [tripId])) === 0) throw new Said(NOTHING);
     return { done: 'AI układa fakty. Propozycje pojawią się tutaj, może to potrwać parę minut.' };
+  });
+}
+export async function makeManyFacts(projectId: string, _: Result, form: FormData): Promise<Result> {
+  return act(async () => {
+    const { db } = await ownProject(projectId);
+    const ids = z.array(z.uuid()).min(1, 'Zaznacz przynajmniej jeden wyjazd.').max(500).parse(form.getAll('trips'));
+    const count = await queueFacts(db, projectId, ids);
+    if (count === 0) throw new Said(NOTHING);
+    return { done: `AI układa fakty dla ${counted(count, 'wyjazdu', 'wyjazdów', 'wyjazdów')}. Propozycje będą pojawiać się partiami.` };
   });
 }
 export async function confirmFacts(tripId: string): Promise<Result> {
   return act(async () => {
     const { db } = await ownTrip(tripId);
     await db.update(facts).set({ state: 'confirmed' }).where(and(eq(facts.tripId, tripId), eq(facts.state, 'proposed')));
+  });
+}
+/** Zatwierdza propozycje widoczne na stronie faktów, czyli z potwierdzonych wyjazdów. */
+export async function confirmAllFacts(projectId: string): Promise<Result> {
+  return act(async () => {
+    const { db } = await ownProject(projectId);
+    const mine = (await db.select({ id: trips.id }).from(trips).where(and(eq(trips.projectId, projectId), eq(trips.state, 'confirmed')))).map((trip) => trip.id);
+    if (mine.length > 0) await db.update(facts).set({ state: 'confirmed' }).where(and(inArray(facts.tripId, mine), eq(facts.source, 'ai'), eq(facts.state, 'proposed')));
   });
 }
 export async function setFact(projectId: string, factId: string, state: 'confirmed' | 'rejected'): Promise<Result> {

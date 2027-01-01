@@ -17,7 +17,7 @@ export default async function YearLayout({ params, children }: Props & { childre
   const base = `/rok/${project.id}`;
   return (
     <Shell crumbs={[{ href: base, label: project.title }]}>
-      <Tabs items={[{ href: base, label: 'Wyjazdy' }, { href: `${base}/zdjecia`, label: 'Zdjęcia' }, { href: `${base}/filmy`, label: 'Filmy' }, { href: `${base}/ustawienia`, label: 'Ustawienia roku' }]} />
+      <Tabs items={[{ href: base, label: 'Wyjazdy' }, { href: `${base}/zdjecia`, label: 'Zdjęcia' }, { href: `${base}/fakty`, label: 'Fakty' }, { href: `${base}/filmy`, label: 'Filmy' }, { href: `${base}/ustawienia`, label: 'Ustawienia roku' }]} />
       <Activity projectId={project.id} first={await activity(db, project.id)} />
       {children}
     </Shell>

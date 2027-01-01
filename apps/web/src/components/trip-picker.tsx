@@ -3,11 +3,11 @@
 import { type TravelMode, TRAVEL_LABEL, TRAVEL_MODES } from '@film/core';
 import { useState } from 'react';
 
-export type TripChoice = { id: string; title: string; when: string; people: string[]; modes: TravelMode[] };
+export type TripChoice = { id: string; title: string; when: string; people: string[]; modes: TravelMode[]; /** Dopisek na liście. */ info?: string };
 const NOBODY = '';
 
-/** Wyjazdy do filmu. Chip osoby albo transportu zaznacza pasujące wyjazdy; kilka chipów jednego rodzaju znaczy „którykolwiek”, a osoby i transport muszą pasować razem. */
-export function TripPicker({ trips, value, open = false }: { trips: readonly TripChoice[]; value: string[] | null; open?: boolean }) {
+/** Wybór wyjazdów, do filmu albo do innego zadania (`label`). Chip osoby albo transportu zaznacza pasujące wyjazdy; kilka chipów jednego rodzaju znaczy „którykolwiek”, a osoby i transport muszą pasować razem. */
+export function TripPicker({ trips, value, open = false, label = 'Wyjazdy w filmie' }: { trips: readonly TripChoice[]; value: string[] | null; open?: boolean; label?: string }) {
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(trips.filter((trip) => !value || value.includes(trip.id)).map((trip) => trip.id)));
   const [who, setWho] = useState<readonly string[]>([]);
   const [how, setHow] = useState<readonly TravelMode[]>([]);
@@ -32,7 +32,7 @@ export function TripPicker({ trips, value, open = false }: { trips: readonly Tri
   const chip = (on: boolean) => `rounded-full border px-3 py-1 text-sm font-medium ${on ? 'border-ink bg-ink text-white' : 'border-line bg-sheet hover:border-soft'}`;
   return (
     <details open={open}>
-      <summary className="text-sm font-medium">Wyjazdy w filmie: {all ? `wszystkie (${trips.length})` : `${chosen.size} z ${trips.length}`}</summary>
+      <summary className="text-sm font-medium">{label}: {all ? `wszystkie (${trips.length})` : `${chosen.size} z ${trips.length}`}</summary>
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" aria-pressed={unfiltered} className={chip(unfiltered)} onClick={() => filter([], [])}>Wszystkie</button>
         {chips.map((name) => <button key={name} type="button" aria-pressed={who.includes(name)} className={chip(who.includes(name))} onClick={() => filter(who.includes(name) ? who.filter((each) => each !== name) : [...who, name], how)}>{name === NOBODY ? 'Bez dodanych osób' : name}</button>)}
@@ -50,7 +50,7 @@ export function TripPicker({ trips, value, open = false }: { trips: readonly Tri
           <li key={trip.id}>
             <label className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-paper">
               <input type="checkbox" name="trips" value={trip.id} checked={chosen.has(trip.id)} onChange={() => toggle(trip.id)} className="mt-0.5 h-4 w-4 shrink-0 accent-clay" />
-              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1"><span className="font-medium">{trip.title}</span><span className="text-soft">{[trip.when, ...trip.modes.map((mode) => TRAVEL_LABEL[mode])].join(', ')}</span>{trip.people.map((name) => <span key={name} className="pill">{name}</span>)}</span>
+              <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1"><span className="font-medium">{trip.title}</span><span className="text-soft">{[trip.when, ...trip.modes.map((mode) => TRAVEL_LABEL[mode])].join(', ')}</span>{trip.people.map((name) => <span key={name} className="pill">{name}</span>)}{trip.info ? <span className="text-soft">({trip.info})</span> : null}</span>
             </label>
           </li>
         ))}

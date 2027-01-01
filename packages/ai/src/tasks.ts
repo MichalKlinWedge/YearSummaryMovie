@@ -37,43 +37,62 @@ export async function proposeConcepts(config: AiConfig, data: YearData): Promise
   return [...picks, ...fallback.filter((pick) => !picks.some((each) => each.id === pick.id))].slice(0, 3);
 }
 
-const TripFacts = z.object({ facts: z.array(z.object({ source: z.string(), text: z.string().min(1).max(500) })).max(80) });
+const TripFacts = z.object({ facts: z.array(z.object({ source: z.string(), text: z.string().min(1).max(500) })) });
+
+/** Podział wyjazdów na zapytania: po kilka w jednym, bo darmowy klucz ma mało zapytań dziennie, ale tak, żeby model zdążył przerobić wszystkie notatki. */
+export function factBatches<T extends { notes: number }>(trips: readonly T[]): T[][] {
+  const out: T[][] = [];
+  for (const trip of trips) {
+    const last = out.at(-1);
+    if (last && last.length < 5 && last.reduce((sum, each) => sum + each.notes, trip.notes) <= 12) last.push(trip);
+    else out.push([trip]);
+  }
+  return out;
+}
 
 /**
- * Propozycje faktów o wyjeździe: luźne notatki ubrane w zdania i pewna wiedza o odwiedzonych miejscach.
+ * Propozycje faktów o wyjazdach: luźne notatki ubrane w zdania i pewna wiedza o odwiedzonych miejscach.
  * Każda ma `sourceId` notatki albo postoju. Zdanie z notatki z liczbą, której nikt nie podał, odpada.
  */
-export async function composeFacts(config: AiConfig, trip: YearTrip, known: readonly string[] = []): Promise<{ sourceId: string; text: string }[]> {
-  // Krótkie znaczniki zamiast UUID: model ich nie przekręci.
-  const sources = new Map<string, { id: string; note?: string }>([
-    ...trip.notes.map((note, i) => [`n${i + 1}`, { id: note.id, note: `${note.date ?? ''} ${note.text}` }] as const),
-    ...trip.stops.map((stop, i) => [`m${i + 1}`, { id: stop.id }] as const),
-  ]);
+export async function composeFacts(config: AiConfig, trips: readonly (YearTrip & { known?: readonly string[] })[]): Promise<{ tripId: string; sourceId: string; text: string }[]> {
+  // Krótkie znaczniki zamiast UUID, wspólne dla wszystkich wyjazdów: model ich nie przekręci.
+  const sources = new Map<string, { trip: YearTrip; id: string; note?: string }>();
+  const tag = (kind: 'n' | 'm', source: { trip: YearTrip; id: string; note?: string }) => {
+    const id = `${kind}${sources.size + 1}`;
+    sources.set(id, source);
+    return id;
+  };
+  const list = trips.map((trip) => ({
+    tytul: trip.title, od: trip.start, do: trip.end, rodzaj: TRIP_KIND_LABEL[trip.kind], uczestnicy: trip.people,
+    notatki: trip.notes.map((note) => ({ id: tag('n', { trip, id: note.id, note: `${note.date ?? ''} ${note.text}` }), ...(note.date ? { dzien: note.date } : {}), tekst: note.text })),
+    miejsca: trip.stops.map((stop) => ({ id: tag('m', { trip, id: stop.id }), nazwa: stop.name, ...(stop.country ? { kraj: countryName(stop.country) } : {}) })),
+    znane: trip.known ?? [],
+  }));
   const answer = await askJson(config, TripFacts, 'Przygotowujesz fakty, z których powstanie tekst lektora do rodzinnego filmu z podróży.', [
     'Notatki to luźne uwagi: skróty, hasła, literówki. Ułóż z nich i z odwiedzonych miejsc krótkie fakty po polsku. source: id notatki albo miejsca, z którego pochodzi fakt.',
+    'Każdy wyjazd opracuj osobno: żadnego nie pomijaj i nie przenoś niczego między wyjazdami.',
     'Fakty z notatek (source n…):',
     '- każda notatka daje 1–3 fakty, po jednym na osobną myśl; żadnej nie pomijaj, chyba że nic nie mówi o wyjeździe;',
     '- każdy to 1–2 ładne, pełne zdania w czasie przeszłym i pierwszej osobie liczby mnogiej, żywe i naturalne, bez patosu i frazesów;',
     '- popraw literówki i rozwiń skróty, a zachowaj wszystkie konkrety i humor: nazwy, liczby, imiona, kto co zrobił;',
+    '- liczby większe niż dziesięć zapisuj cyframi;',
     '- nie dopisuj niczego, czego w notatce nie ma: zdarzeń, przyczyn, emocji, pogody ani liczb. Gdy coś jest niejasne, zostań przy słowach notatki.',
     'Fakty o miejscach (source m…):',
-    '- 2–4 na cały wyjazd, każdy to jedno zdanie w czasie teraźniejszym: z czego miejsce jest znane, przyroda, historia, kuchnia, zwyczaje;',
+    '- 2–4 na każdy wyjazd, każdy to jedno zdanie w czasie teraźniejszym: z czego miejsce jest znane, przyroda, historia, kuchnia, zwyczaje;',
     '- najpierw to, co łączy się z notatkami albo rodzajem wyjazdu; unikaj ogólników pasujących do każdego miejsca;',
     '- tylko wiedza powszechna, której jesteś pewien; bez danych, które się zmieniają (ceny, rekordy, liczba mieszkańców). O miejscu, którego dobrze nie znasz, nie pisz nic;',
     '- nie twierdź, że uczestnicy coś tam widzieli albo robili.',
-    'Nie powtarzaj faktów z listy znane, także innymi słowami.',
-    `<wyjazd>${JSON.stringify({ tytul: trip.title, od: trip.start, do: trip.end, rodzaj: TRIP_KIND_LABEL[trip.kind], uczestnicy: trip.people })}</wyjazd>`,
-    `<miejsca>${JSON.stringify(trip.stops.map((stop, i) => ({ id: `m${i + 1}`, nazwa: stop.name, ...(stop.country ? { kraj: countryName(stop.country) } : {}) })))}</miejsca>`,
-    `<notatki>${JSON.stringify(trip.notes.map((note, i) => ({ id: `n${i + 1}`, ...(note.date ? { dzien: note.date } : {}), tekst: note.text })))}</notatki>`,
-    `<znane>${JSON.stringify(known)}</znane>`,
+    'Nie powtarzaj faktów z pola znane, także innymi słowami.',
+    `<wyjazdy>${JSON.stringify(list)}</wyjazdy>`,
   ].join('\n'));
-  const seen = new Set(known);
+  const seen = new Set(trips.flatMap((trip) => trip.known ?? []));
   return answer.facts.flatMap(({ source, text: raw }) => {
     const [from, text] = [sources.get(source), raw.replace(/\s+/g, ' ').trim()];
     if (!from || text === '' || seen.has(text)) return [];
-    if (from.note !== undefined && checkNarration(text, [{ text: from.note }], [trip.title, trip.start, trip.end]).some((issue) => issue.level === 'error')) return [];
+    const { trip, id, note } = from;
+    if (note !== undefined && checkNarration(text, [{ text: note }], [trip.title, trip.start, trip.end]).some((issue) => issue.level === 'error')) return [];
     seen.add(text);
-    return [{ sourceId: from.id, text }];
+    return [{ tripId: trip.id, sourceId: id, text }];
   });
 }
 

@@ -2,7 +2,7 @@ import { computedFacts, storyboard, type StoryScene } from '@film/core';
 import { sample } from '@film/core/fixture';
 import { describe, expect, it, vi } from 'vitest';
 
-import { type AiConfig, AiError, asWav, composeFacts, describePhotos, modelChoices, pickModels, proposeConcepts, speak, wavMs, writeScript } from '../index.ts';
+import { type AiConfig, AiError, asWav, composeFacts, describePhotos, factBatches, modelChoices, pickModels, proposeConcepts, speak, wavMs, writeScript } from '../index.ts';
 
 const facts = computedFacts(sample).map((fact, i) => ({ ...fact, id: `f${i}`, state: 'confirmed' as const }));
 const scenes: (StoryScene & { ms: number })[] = storyboard(sample, { concept: 'atlas', lengthS: 60, format: '16:9', theme: 'atlas', tone: 'cieply' }).map((draft, i) => ({ ...draft, key: `s${i}`, text: i === 0 ? 'Mój tekst.' : '', locked: i === 0, factIds: [], ms: 5000 }));
@@ -100,19 +100,32 @@ it('koncepcje: odrzuca powtórki i obce wyjazdy, dokłada brakujące', async () 
   expect(new Set(picks.map((pick) => pick.id)).size).toBe(3);
 });
 
-it('fakty: wiąże je ze źródłem, a odrzuca obce źródła, powtórki i zmyślone liczby', async () => {
-  const trip = { ...sample.trips[1]!, notes: [{ id: 'notatka', text: 'zgubieni na sukach, chlopiec odprowadził za 2 mandarynki' }] };
+it('fakty: kilka wyjazdów w zapytaniu, ale bez nadmiaru notatek', () => {
+  const sizes = (notes: number[]) => factBatches(notes.map((each) => ({ notes: each }))).map((batch) => batch.length);
+  expect(sizes([0, 0, 0, 0, 0, 0, 0])).toEqual([5, 2]);
+  expect(sizes([5, 5, 5, 30, 1])).toEqual([2, 1, 1, 1]);
+  expect(sizes([])).toEqual([]);
+});
+
+it('fakty: wiąże je z wyjazdem i źródłem, a odrzuca obce źródła, powtórki i zmyślone liczby', async () => {
+  const trip = { ...sample.trips[1]!, notes: [{ id: 'notatka', text: 'zgubieni na sukach, chlopiec odprowadził za 2 mandarynki' }], known: ['Znany fakt.'] };
+  const other = { ...sample.trips[0]!, notes: [{ id: 'inna', text: 'piwo x3' }] };
   const stop = trip.stops[0]!;
+  // Znaczniki idą po kolei przez wszystkie wyjazdy: notatki, potem miejsca.
+  const next = `n${2 + trip.stops.length}`;
   const { config, asked } = fake([{ facts: [
     { source: 'n1', text: 'Zgubiliśmy się na sukach,  a chłopiec odprowadził nas za dwie mandarynki.' },
     { source: 'n1', text: 'Błądziliśmy po sukach 3 godziny.' },
-    { source: 'm1', text: 'Medyna słynie z targów, które działają od 1000 lat.' },
-    { source: 'm1', text: 'Znany fakt.' },
+    { source: 'm2', text: 'Medyna słynie z targów, które działają od 1000 lat.' },
+    { source: 'm2', text: 'Znany fakt.' },
     { source: 'x9', text: 'Znikąd.' },
+    { source: next, text: 'Wypiliśmy 3 piwa.' },
+    { source: next, text: 'Wypiliśmy 2 piwa.' },
   ] }]);
-  expect(await composeFacts(config, trip, ['Znany fakt.'])).toEqual([
-    { sourceId: 'notatka', text: 'Zgubiliśmy się na sukach, a chłopiec odprowadził nas za dwie mandarynki.' },
-    { sourceId: stop.id, text: 'Medyna słynie z targów, które działają od 1000 lat.' },
+  expect(await composeFacts(config, [trip, other])).toEqual([
+    { tripId: trip.id, sourceId: 'notatka', text: 'Zgubiliśmy się na sukach, a chłopiec odprowadził nas za dwie mandarynki.' },
+    { tripId: trip.id, sourceId: stop.id, text: 'Medyna słynie z targów, które działają od 1000 lat.' },
+    { tripId: other.id, sourceId: 'inna', text: 'Wypiliśmy 3 piwa.' },
   ]);
   expect(asked[0]!.body).toContain('zgubieni na sukach');
   expect(asked[0]!.body).toContain(stop.name);

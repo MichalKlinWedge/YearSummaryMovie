@@ -1,14 +1,16 @@
-import { arcLine, dateRange, dayMonth, FACT_SOURCE_LABEL, type LngLat, TRAVEL_LABEL, TRAVEL_MODES, TRIP_KIND_LABEL, TRIP_KINDS } from '@film/core';
-import { facts, fromSource, homeFor, legs, media, notes, people, stops, tripPeople, trips } from '@film/db';
+import { arcLine, dateRange, dayMonth, type LngLat, TRAVEL_LABEL, TRAVEL_MODES, TRIP_KIND_LABEL, TRIP_KINDS } from '@film/core';
+import { facts, homeFor, legs, media, notes, people, stops, tripPeople, trips } from '@film/db';
 import { and, asc, eq, ne } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 
 import { addPerson, addStop, confirmFacts, dropPerson, makeFacts, removeNote, saveTrip, setFact, setTripState, splitTrip } from '@/actions/year';
 import { MediaGrid } from '@/components/media-grid';
+import { Proposals } from '@/components/proposals';
 import { Legs, Merge, NoteForm, Stops } from '@/components/trip-parts';
 import { Act, ActionForm, CityField, Field } from '@/components/ui';
 import { Upload } from '@/components/upload';
 import { YearMap } from '@/components/year-map';
+import { factLabel, proposalsOf } from '@/lib/facts';
 import { gridItems } from '@/lib/media';
 import { ownTrip } from '@/lib/server';
 
@@ -35,11 +37,8 @@ export default async function Trip({ params }: { params: Promise<{ id: string; t
     return from && to ? [arcLine(from, to, 40)] : [];
   });
   const ai = Boolean(process.env.GEMINI_API_KEY);
-  const ofPlace = (fact: (typeof rows)[number]) => places.some((stop) => fromSource(fact, stop.id));
-  const sourceOf = (fact: (typeof rows)[number]) => (fact.source !== 'ai' ? FACT_SOURCE_LABEL[fact.source] : ofPlace(fact) ? 'AI o miejscu' : 'AI z notatki');
-  const settled = rows.filter((fact) => fact.state !== 'proposed');
-  // Najpierw własne wspomnienia, potem ciekawostki.
-  const proposed = rows.filter((fact) => fact.state === 'proposed').sort((a, b) => Number(ofPlace(a)) - Number(ofPlace(b)));
+  const stopIds = places.map((stop) => stop.id);
+  const [proposed, settled] = [proposalsOf(rows, stopIds), rows.filter((fact) => fact.state !== 'proposed')];
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3">
@@ -77,14 +76,14 @@ export default async function Trip({ params }: { params: Promise<{ id: string; t
               <div className="mt-4">
                 <div className="flex flex-wrap items-center gap-3"><h3 className="text-base">Propozycje AI ({proposed.length})</h3><Act className="btn ml-auto" run={confirmFacts.bind(null, tripId)}>Zatwierdź wszystkie</Act></div>
                 <p className="hint mt-1">Ciekawostki o miejscach to wiedza AI, nie Twoje notatki. Sprawdź je przed zatwierdzeniem.</p>
-                <ul className="mt-2 divide-y divide-line">{proposed.map((fact) => <li key={fact.id} className="py-3 text-sm"><p>{fact.text}</p><div className="mt-2 flex flex-wrap items-center gap-2"><span className="pill">{sourceOf(fact)}</span><Act className="btn btn-quiet ml-auto" run={setFact.bind(null, project.id, fact.id, 'confirmed')}>Zatwierdź</Act><Act className="btn btn-quiet" run={setFact.bind(null, project.id, fact.id, 'rejected')}>Odrzuć</Act></div></li>)}</ul>
+                <Proposals projectId={project.id} items={proposed} />
               </div>
             ) : null}
             {settled.length > 0 ? (
               <details className="mt-4">
                 <summary className="font-medium">Zatwierdzone ({settled.filter((fact) => fact.state === 'confirmed').length})</summary>
                 <p className="hint mt-1 mb-3">Odrzucony fakt nie trafi do tekstów.</p>
-                <ul className="divide-y divide-line">{settled.map((fact) => <li key={fact.id} className="flex items-start gap-3 py-2 text-sm"><span className={`min-w-0 flex-1 ${fact.state === 'rejected' ? 'text-soft line-through' : ''}`}>{fact.text}</span><span className="pill">{sourceOf(fact)}</span><Act className="btn btn-quiet" run={setFact.bind(null, project.id, fact.id, fact.state === 'rejected' ? 'confirmed' : 'rejected')}>{fact.state === 'rejected' ? 'Przywróć' : 'Odrzuć'}</Act></li>)}</ul>
+                <ul className="divide-y divide-line">{settled.map((fact) => <li key={fact.id} className="flex items-start gap-3 py-2 text-sm"><span className={`min-w-0 flex-1 ${fact.state === 'rejected' ? 'text-soft line-through' : ''}`}>{fact.text}</span><span className="pill">{factLabel(fact, stopIds)}</span><Act className="btn btn-quiet" run={setFact.bind(null, project.id, fact.id, fact.state === 'rejected' ? 'confirmed' : 'rejected')}>{fact.state === 'rejected' ? 'Przywróć' : 'Odrzuć'}</Act></li>)}</ul>
               </details>
             ) : null}
           </section>

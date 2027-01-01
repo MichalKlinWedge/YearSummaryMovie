@@ -1,7 +1,7 @@
 import { composeFacts, describePhotos, PHOTO_BATCH, proposeConcepts, speak, writeCaptions, writeScript } from '@film/ai';
 import { conceptPicks, factsOf, onlyTrips, plainNarration, sceneMs, sceneView, type Tone } from '@film/core';
 import { dataFile, facts, FatalError, films, loadFacts, loadStory, loadYear, media, mediaAnalysis, narrationHash, narrations, projects, proposeFacts, scenes } from '@film/db';
-import { and, desc, eq, isNotNull, isNull, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm';
 import { mkdir, writeFile } from 'node:fs/promises';
 
 import type { Context } from '../context.ts';
@@ -42,19 +42,22 @@ export async function conceptsJob(context: Context): Promise<void> {
   await db.update(projects).set({ concepts: { picks, ai: ai !== null } }).where(eq(projects.id, job.projectId));
 }
 
-/** Propozycje faktów jednego wyjazdu z jego notatek i miejsc. Do lektora trafią dopiero po zatwierdzeniu. */
+/** Propozycje faktów kilku wyjazdów z ich notatek i miejsc, jednym zapytaniem. Do lektora trafią dopiero po zatwierdzeniu. */
 export async function factsJob(context: Context): Promise<void> {
   const { db, job, urls, progress } = context;
+  const { tripIds } = job.data as { tripIds: string[] };
   const ai = context.ai('fakty');
   if (!ai) throw new FatalError(NO_KEY);
-  const trip = (await loadYear(db, job.projectId, urls)).trips.find((each) => each.id === job.data.tripId);
-  if (!trip) return;
-  await progress(0.2, trip.title);
+  const { trips } = onlyTrips(await loadYear(db, job.projectId, urls), tripIds);
+  if (trips.length === 0) return;
+  const titles = trips.map((trip) => trip.title).join(', ');
+  await progress(0.2, titles);
   // Zatwierdzonych nie powtarzamy, a odrzuconych nie proponujemy drugi raz.
-  const settled = await db.select({ text: facts.text }).from(facts).where(and(eq(facts.tripId, trip.id), eq(facts.source, 'ai'), ne(facts.state, 'proposed')));
-  const found = await composeFacts(ai, trip, settled.map((fact) => fact.text));
-  if (found.length === 0) throw new FatalError(`${trip.title}: AI nie ma nowych faktów. Dopisz coś w notatkach.`);
-  await proposeFacts(db, job.projectId, trip.id, found);
+  const settled = await db.select({ tripId: facts.tripId, text: facts.text }).from(facts).where(and(inArray(facts.tripId, trips.map((trip) => trip.id)), eq(facts.source, 'ai'), ne(facts.state, 'proposed')));
+  const found = Map.groupBy(await composeFacts(ai, trips.map((trip) => ({ ...trip, known: settled.filter((fact) => fact.tripId === trip.id).map((fact) => fact.text) }))), (fact) => fact.tripId);
+  if (found.size === 0) throw new FatalError(`${titles}: AI nie ma nowych faktów. Dopisz coś w notatkach.`);
+  // Wyjazd bez nowych propozycji zachowuje poprzednie.
+  for (const [tripId, list] of found) await proposeFacts(db, job.projectId, tripId, list);
 }
 
 /** Teksty scen: wszystkich niezatwierdzonych albo wskazanych (`keys`). Bez klucza proste zdania z faktów. */

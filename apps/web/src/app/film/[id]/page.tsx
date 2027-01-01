@@ -26,7 +26,7 @@ export default async function FilmPage({ params }: Props) {
   ]);
   const facts = factsOf(known, data);
   const shared = files.length > 0 ? await db.select({ renderId: shareLinks.renderId, until: shareLinks.expiresAt }).from(shareLinks).where(and(inArray(shareLinks.renderId, files.map((each) => each.render.id)), gt(shareLinks.expiresAt, new Date()))) : [];
-  const extra = [String(project.year), String(project.year + 1), film.title, data.home.name];
+  const extra = [String(project.year), String(project.year + 1), film.title, film.name, data.home.name];
   const spoken = props.scenes.some((scene) => scene.text.trim() !== '');
   const shown = new Map(props.scenes.map((scene) => [scene.key, scene]));
   return (

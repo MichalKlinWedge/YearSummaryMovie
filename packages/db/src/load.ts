@@ -129,7 +129,8 @@ export async function loadFilm(db: Db, filmId: string, urls: Urls, options: { da
     db.select().from(narrations).where(eq(narrations.filmId, filmId)),
     options.data ?? loadYear(db, film.projectId, urls),
   ]);
-  const year = onlyTrips(all, film.tripIds);
+  // Plansza tytułowa pokazuje nazwę scenariusza, nie tytuł roku.
+  const year = { ...onlyTrips(all, film.tripIds), title: film.name };
   const voices = new Map(recorded.map((each) => [each.hash, each]));
   const out: FilmScene[] = [];
   const [missingVoice, dropped]: [string[], string[]] = [[], []];

@@ -44,10 +44,11 @@ describe('dane roku', () => {
     await refreshFacts(db, projectId, year);
     expect(await loadFacts(db, projectId)).toEqual(before);
 
-    await db.insert(films).values({ id: filmId, projectId, name: 'F', title: 'F', concept: 'atlas', lengthS: 60, format: '16:9', tone: 'cieply', voice: 'Sulafat', theme: 'atlas' });
+    await db.insert(films).values({ id: filmId, projectId, name: 'Zjazd', title: 'F', concept: 'atlas', lengthS: 60, format: '16:9', tone: 'cieply', voice: 'Sulafat', theme: 'atlas' });
     await db.insert(scenes).values([{ filmId, position: 1, type: 'title', params: {}, text: 'Rok 2026.', factIds: [] }, { filmId, position: 2, type: 'travel', tripId, params: { pass: true }, text: '', factIds: [] }, { filmId, position: 3, type: 'track', tripId, params: {}, text: '', factIds: [] }]);
     const film = await loadFilm(db, filmId, urls);
     expect(film.props.scenes.map((scene) => scene.view.type)).toEqual(['title', 'travel']);
+    expect(film.props.scenes[0]!.view).toMatchObject({ heading: 'Zjazd' });
     expect(film.missingVoice).toHaveLength(1);
     expect(film.dropped).toHaveLength(1);
     // Nagranie innym głosem nie liczy się dla obecnego, ale wraca po zmianie głosu.

@@ -66,7 +66,7 @@ export async function scriptJob(context: Context): Promise<void> {
   const { filmId, keys } = job.data as { filmId: string; keys?: string[] };
   const [film] = await db.select().from(films).where(eq(films.id, filmId));
   if (!film) return;
-  const data = onlyTrips(await loadYear(db, film.projectId, urls), film.tripIds);
+  const data = { ...onlyTrips(await loadYear(db, film.projectId, urls), film.tripIds), title: film.name };
   const [known, story] = [factsOf(await loadFacts(db, film.projectId), data), await loadStory(db, filmId)];
   const ai = context.ai('scenariusz');
   await progress(0.2, ai ? 'AI pisze teksty' : 'Teksty z faktów');

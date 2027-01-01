@@ -20,7 +20,7 @@ export default async function Compare({ params, searchParams }: { params: Promis
   if (film.kind === 'short') notFound();
   const { sposob } = await searchParams;
   const urls = webUrls(film.id);
-  const data = onlyTrips(await loadYear(db, project.id, urls), film.tripIds);
+  const data = { ...onlyTrips(await loadYear(db, project.id, urls), film.tripIds), title: film.name };
   const variants = conceptVariants(data, { lengthS: film.lengthS, format: film.format, theme: film.theme, tone: film.tone as Tone }, (concept) => project.concepts?.picks.find((pick) => pick.id === concept)?.highlights ?? []);
   const chosen = variants.find((each) => each.id === sposob) ?? variants.find((each) => each.id === film.concept) ?? variants[0]!;
   const label = CONCEPT_LABEL[chosen.id];

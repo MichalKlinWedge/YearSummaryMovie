@@ -8,7 +8,7 @@ import { dataFile } from './paths.ts';
 import { enqueue } from './queue.ts';
 import { films, jobs, narrations, newId, scenes } from './schema.ts';
 
-/** Scenariusz to jeden wiersz `films` ze scenami, nagraniami i muzyką. Nazwa rozróżnia je na liście; tytuł widać w filmie. */
+/** Scenariusz to jeden wiersz `films` ze scenami, nagraniami i muzyką. Nazwa rozróżnia je na liście i jest na planszy tytułowej filmu. */
 
 /** Wolna nazwa w roku: zajęta dostaje kolejny numer. */
 export async function freeFilmName(db: Db, projectId: string, wanted: string, exceptId?: string): Promise<string> {

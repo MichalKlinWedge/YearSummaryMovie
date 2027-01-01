@@ -11,7 +11,7 @@ import { TripPicker } from '@/components/trip-picker';
 import { Act, ActionForm, Field } from '@/components/ui';
 import { ownProject, tripChoices, webUrls } from '@/lib/server';
 
-const ScenarioName = () => <Field label="Nazwa scenariusza" hint="Pod tą nazwą znajdziesz go na liście. Puste pole: taka jak tytuł filmu."><input className="field" name="name" maxLength={160} /></Field>;
+const ScenarioName = () => <Field label="Nazwa scenariusza" hint="Zobaczysz ją na liście i na początku filmu. Puste pole: taka jak tytuł filmu."><input className="field" name="name" maxLength={160} /></Field>;
 
 export default async function Films({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pomysl?: string }> }) {
   const { db, project } = await ownProject((await params).id);
